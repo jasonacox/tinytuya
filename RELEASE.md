@@ -7,6 +7,7 @@
 
 ### Bug fixes
 * **`set_socketPersistent(False)` ends a blocked read**: it now shuts the socket down before closing it, so a `receive()` blocked in another thread returns `None` at once instead of waiting out the connection timeout and then reconnecting (on macOS it still ends at the timeout, without reconnecting). On a non-persistent device, a call that is only listening (a `receive()`, or a command that already got its ACK) now ends without reconnecting when another thread closes its socket. Via [#779](https://github.com/jasonacox/tinytuya/pull/779) by @luukvisser.
+* **v3.5 status query**: v3.5 devices are now polled with `{"data":{"dps":{}}}` instead of `{}`, which some v3.5 IR/RF hubs reject with `json obj data unvalid`. Earlier protocol versions are unchanged. Via [#764](https://github.com/jasonacox/tinytuya/pull/764) by @shirley-claw, from the suggestion in [#730](https://github.com/jasonacox/tinytuya/issues/730).
 
 ## v1.21.2 - Bulb Type Fix
 
