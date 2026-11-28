@@ -280,6 +280,14 @@ class TestXenonDevice(unittest.TestCase):
         _, result_payload = get_results_from_mock(d)
         self.assertEqual(result_payload['dps']['2'], vmax)
 
+    def test_set_bulb_capabilities_keeps_value_overrides(self):
+        # a later partial set_bulb_capabilities() must not reset value_* overrides given to set_bulb_type()
+        d = tinytuya.BulbDevice('DEVICE_ID_HERE', 'IP_ADDRESS_HERE', LOCAL_KEY)
+        d.set_bulb_type('B', {'value_max': 255, 'value_hexformat': 'rgb8'})
+        d.set_bulb_capabilities({'colourtemp': None})
+        self.assertEqual((d.dpset['value_min'], d.dpset['value_max'], d.dpset['value_hexformat']), (10, 255, 'rgb8'))
+        self.assertIsNone(d.dpset['colourtemp'])
+
     def test_not_a_bulb(self):
         d = tinytuya.BulbDevice('DEVICE_ID_HERE', 'IP_ADDRESS_HERE', LOCAL_KEY)
         d.status = lambda nowait=False: {"devId":"DEVICE_ID","dps":{"1": False}} # tell it which commands to support and which DPs need updating
