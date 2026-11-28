@@ -1,9 +1,12 @@
 # RELEASE NOTES
 
-## Unreleased
+## v1.21.2 - Bulb Type Fix
 
 ### Bug fixes
 * **BulbDevice**: `set_bulb_type()` now applies the bulb type's brightness range and colour format. Before, `set_white()`, `set_brightness()`, `set_colourtemp()` and the percentage helpers raised `ValueError` after a manual `set_bulb_type()`, and Type A/C bulbs were sent hsv16 colours. Via [#775](https://github.com/jasonacox/tinytuya/pull/775) by @imsurya26.
+
+### Development
+* **CI**: tests also run on Windows and macOS (Python 3.12). Via [#774](https://github.com/jasonacox/tinytuya/pull/774) by @shirley-claw for [#742](https://github.com/jasonacox/tinytuya/issues/742).
 
 ## v1.21.1 - Force-Scan Fixes
 
