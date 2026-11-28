@@ -699,7 +699,7 @@ print(d.bulb_type)  # 'A', 'B', 'C', or None
 ```
 
 #### `set_bulb_type(bulb_type=None, mapping=None)`
-Manually set the bulb type and DPS mapping.
+Manually set the bulb type and DPS mapping. The type's brightness range and colour format are applied too; `mapping` can override them.
 
 ```python
 d.set_bulb_type('B')

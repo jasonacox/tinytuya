@@ -921,6 +921,10 @@ class BulbDevice(Device):
 
     def set_bulb_type(self, bulb_type=None, mapping=None):
         self.bulb_type = bulb_type
+        # a new type brings its own brightness range and colour format; mapping can still override them
+        for k, v in self.DEFAULT_DPSET.get(bulb_type, {}).items():
+            if k[:6] == 'value_':
+                self.dpset[k] = v
         self.set_bulb_capabilities(mapping)
 
     def set_bulb_capabilities(self, mapping):
