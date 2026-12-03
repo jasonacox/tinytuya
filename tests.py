@@ -2769,6 +2769,171 @@ class TestSendRetryLimitWire(_WireTestCase):
         self.assertEqual(fake.connections, 4)
 
 
+import threading
+import time
+
+
+class TestSocketPersistentOffWakesReceive(unittest.TestCase):
+    """set_socketPersistent(False) from another thread must end a receive()
+    that is blocked on a quiet device right away, not after the socket
+    timeout, and must not reconnect to listen again.  A real socketpair stands
+    in for the connection; a loopback listener that never accepts catches any
+    reconnect, so no network is used."""
+
+    @unittest.skipIf(sys.platform == 'darwin', "macOS drops the wakeup when close() follows "
+                     "shutdown() at once; the call then ends at its socket timeout")
+    def test_blocked_receive_ends_at_once(self):
+        listener = _socket_mod.socket()
+        self.addCleanup(listener.close)
+        listener.bind(('127.0.0.1', 0))
+        listener.listen(1)
+        d = tinytuya.Device('DEVICE_ID_HERE', '127.0.0.1', LOCAL_KEY, version=3.3,
+                            persist=True, connection_timeout=10, port=listener.getsockname()[1])
+        self.addCleanup(d.close)
+        ours, device_end = _socket_mod.socketpair()
+        self.addCleanup(device_end.close)
+        ours.settimeout(10)
+        d.socket = ours
+        reading = threading.Event()
+        recv_all = d._recv_all
+        d._recv_all = lambda length: (reading.set(), recv_all(length))[1]
+        ended = []
+        reader = threading.Thread(target=lambda: (d.receive(), ended.append(time.monotonic())), daemon=True)
+        reader.start()
+        self.assertTrue(reading.wait(5))
+        stopped = time.monotonic()
+        d.set_socketPersistent(False)
+        reader.join(5)
+        self.assertFalse(reader.is_alive())
+        self.assertTrue(ended, "receive() raised in the reader thread")
+        self.assertLess(ended[0] - stopped, 2.0)
+        listener.setblocking(False)
+        with self.assertRaises(BlockingIOError, msg="receive() reconnected"):
+            listener.accept()[0].close()
+
+    @unittest.skipIf(sys.platform == 'darwin', "macOS drops the wakeup when close() follows "
+                     "shutdown() at once; the call then ends at its socket timeout")
+    def test_new_socket_installed_during_wake_is_left_alone(self):
+        # another thread (e.g. a gateway sibling) connects again right after the close:
+        # the woken receive() must neither read from nor close the new socket
+        d = tinytuya.Device('DEVICE_ID_HERE', '192.0.2.10', LOCAL_KEY, version=3.3,
+                            persist=True, connection_timeout=10)
+        self.addCleanup(d.close)
+        ours, device_end = _socket_mod.socketpair()
+        new, new_peer = _socket_mod.socketpair()
+        for s in (device_end, new, new_peer):
+            self.addCleanup(s.close)
+        new_peer.sendall(b'x')  # a reply meant for the other thread
+
+        class Swapping(_socket_mod.socket):
+            def shutdown(self, how):
+                d.socket = new  # the sibling's reconnect lands between clear and wake
+                super().shutdown(how)
+        sock = Swapping(fileno=ours.detach())
+        sock.settimeout(10)
+        d.socket = sock
+        reading = threading.Event()
+        recv_all = d._recv_all
+        d._recv_all = lambda length: (reading.set(), recv_all(length))[1]
+        result = []
+        reader = threading.Thread(target=lambda: result.append(d.receive()), daemon=True)
+        reader.start()
+        self.assertTrue(reading.wait(5))
+        d.set_socketPersistent(False)
+        reader.join(5)
+        self.assertFalse(reader.is_alive())
+        self.assertEqual(result, [None])
+        self.assertIs(d.socket, new)
+        self.assertEqual(new.recv(1, _socket_mod.MSG_PEEK), b'x')
+
+    def test_slow_close_after_shutdown(self):
+        # the closing thread may be slow to close() after shutdown(): the woken
+        # receive() must still return at once, without reconnecting
+        listener = _socket_mod.socket()
+        self.addCleanup(listener.close)
+        listener.bind(('127.0.0.1', 0))
+        listener.listen(1)
+        d = tinytuya.Device('DEVICE_ID_HERE', '127.0.0.1', LOCAL_KEY, version=3.3,
+                            persist=True, connection_timeout=10, port=listener.getsockname()[1])
+        self.addCleanup(d.close)
+        ours, device_end = _socket_mod.socketpair()
+        self.addCleanup(device_end.close)
+
+        class SlowClose(_socket_mod.socket):
+            def shutdown(self, how):
+                super().shutdown(how)
+                time.sleep(0.05)
+        sock = SlowClose(fileno=ours.detach())
+        sock.settimeout(10)
+        d.socket = sock
+        reading = threading.Event()
+        recv_all = d._recv_all
+        d._recv_all = lambda length: (reading.set(), recv_all(length))[1]
+        result = []
+        reader = threading.Thread(target=lambda: result.append(d.receive()), daemon=True)
+        reader.start()
+        self.assertTrue(reading.wait(5))
+        d.set_socketPersistent(False)
+        reader.join(5)
+        self.assertFalse(reader.is_alive())
+        self.assertEqual(result, [None])
+        listener.setblocking(False)
+        with self.assertRaises(BlockingIOError, msg="receive() reconnected"):
+            listener.accept()[0].close()
+
+
+class TestSocketClearedDuringReceive(_WireTestCase):
+    """A socket cleared during a call is only left alone when the call is
+    receive-only and the device is no longer persistent; otherwise the
+    call recovers as before."""
+
+    VERSION = 3.3
+
+    def _dev(self, **device_kw):
+        fake = self.attach(FakeTuyaDevice(self.VERSION, dps={'1': True}))
+        d = tinytuya.Device('DEVICE_ID_HERE', '192.0.2.10', LOCAL_KEY, version=self.VERSION, **device_kw)
+        self.addCleanup(d.close)
+        return d, fake
+
+    def _clear_socket_once(self, d):
+        real, calls = d._receive, []
+
+        def receive():
+            calls.append(1)
+            if len(calls) == 1:
+                d.socket = None
+                raise ConnectionResetError(54, 'reset')
+            return real()
+        return patch.object(d, '_receive', side_effect=receive)
+
+    def test_persistent_receive_still_reconnects(self):
+        d, fake = self._dev(persist=True)
+        with self._clear_socket_once(d), self.assertLogs(_xenon_mod.log, logging.DEBUG):
+            d.receive()
+        self.assertEqual(fake.connections, 2)
+
+    def test_timeout_leaves_new_socket_alone(self):
+        # a receive-only call that times out after another thread replaced the
+        # socket must not close the new one
+        d, fake = self._dev()
+        new = MagicMock()
+
+        def receive():
+            d.socket = new
+            raise _socket_mod.timeout('timed out')
+        with patch.object(d, '_receive', side_effect=receive):
+            self.assertIsNone(d.receive())
+        new.close.assert_not_called()
+        self.assertIs(d.socket, new)
+
+    def test_send_still_resends(self):
+        d, fake = self._dev()
+        with self._clear_socket_once(d), self.assertLogs(_xenon_mod.log, logging.DEBUG):
+            result = d.status()
+        self.assertEqual(result['dps'], {'1': True})
+        self.assertEqual(fake.connections, 2)
+
+
 # ---------------------------------------------------------------------------
 # Cloud tests: requests is replaced by a scripted fake Tuya Cloud
 # ---------------------------------------------------------------------------
