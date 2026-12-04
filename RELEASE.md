@@ -1,5 +1,10 @@
 # RELEASE NOTES
 
+## Unreleased
+
+### Bug fixes
+* **Closing a persistent socket ends a blocked read**: `set_socketPersistent(False)` now shuts the socket down before closing it, so a `receive()` blocked in another thread returns `None` at once, as on a timeout, instead of waiting out the connection timeout (5 s by default) and then reconnecting to listen. Via [#779](https://github.com/jasonacox/tinytuya/pull/779) by @luukvisser.
+
 ## v1.21.2 - Bulb Type Fix
 
 ### Bug fixes

@@ -477,14 +477,19 @@ class XenonDevice(object):
             self.socket = None
             self.cache_clear()
 
-    def _recv_all(self, length):
+    def _recv_all(self, length, sock=None):
         tries = 2
         data = b''
+        if sock is None:
+            sock = self.socket
 
         while length > 0:
-            newdata = self.socket.recv(length)
+            newdata = sock.recv(length)
             if not newdata or len(newdata) == 0:
                 self._log.debug("_recv_all(): no data? %r", newdata)
+                if self.socket is not sock:
+                    # set_socketPersistent(False) shut it down from another thread
+                    raise ConnectionAbortedError('socket closed by another thread')
                 # connection closed?
                 tries -= 1
                 if tries == 0:
@@ -508,7 +513,8 @@ class XenonDevice(object):
         min_len = min_len_55AA if min_len_55AA < min_len_6699 else min_len_6699
         prefix_len = len( H.PREFIX_55AA_BIN )
 
-        data = self._recv_all( min_len )
+        sock = self.socket
+        data = self._recv_all( min_len, sock )
 
         # search for the prefix.  if not found, delete everything except
         # the last (prefix_len - 1) bytes and recv more to replace it
@@ -530,14 +536,14 @@ class XenonDevice(object):
                     prefix_offset = min(prefix_offset_55AA, prefix_offset_6699)
                 data = data[prefix_offset:]
 
-            data += self._recv_all( min_len - len(data) )
+            data += self._recv_all( min_len - len(data), sock )
             prefix_offset_55AA = data.find( H.PREFIX_55AA_BIN )
             prefix_offset_6699 = data.find( H.PREFIX_6699_BIN )
 
         header = parse_header(data)
         remaining = header.total_length - len(data)
         if remaining > 0:
-            data += self._recv_all( remaining )
+            data += self._recv_all( remaining, sock )
 
         if self._log.isEnabledFor(logging.DEBUG):
             self._log.debug("received data=%r", binascii.hexlify(data))
@@ -642,6 +648,7 @@ class XenonDevice(object):
                 # unable to get a socket - device likely offline
                 self._check_socket_close(True)
                 return error_json( sock_result if sock_result else ERR_OFFLINE )
+            sock = self.socket
             # send request to device
             try:
                 if payload is not None and do_send:
@@ -684,7 +691,8 @@ class XenonDevice(object):
                 # a socket timeout occurred
                 if payload is None:
                     # Receive only mode - return None
-                    self._check_socket_close()
+                    if self.socket is sock:  # else another thread replaced it: not ours to close
+                        self._check_socket_close()
                     return None
                 do_send = True
                 retries += 1
@@ -716,6 +724,10 @@ class XenonDevice(object):
                     self._check_socket_close(True)
                     return error_json(ERR_PAYLOAD)
             except Exception as err:
+                if payload is None and self.socket is not sock and not self.socketPersistent:
+                    # set_socketPersistent(False) closed the socket under this receive-only
+                    # call: return as on a timeout, and leave any new socket alone
+                    return None
                 # likely network or connection error
                 do_send = True
                 retries += 1
@@ -1221,9 +1233,15 @@ class XenonDevice(object):
 
     def set_socketPersistent(self, persist):
         self.socketPersistent = persist
-        if self.socket and not persist:
-            self.socket.close()
+        sock = self.socket
+        if sock and not persist:
             self.socket = None
+            # shutdown() wakes a recv() blocked on this socket in another thread
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            sock.close()
             self.cache_clear()
 
     def set_socketNODELAY(self, nodelay):
