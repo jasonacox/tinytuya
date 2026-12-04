@@ -21,6 +21,7 @@ import base64
 
 import tinytuya
 from tinytuya.Contrib.RFRemoteControlDevice import RFRemoteControlDevice
+from tinytuya.Contrib.IRRemoteControlDevice import IRRemoteControlDevice
 from tinytuya.core import message_helper as mh
 from tinytuya.core.exceptions import DecodeError
 from tinytuya.core.error_helper import ERR_CONNECT, ERR_JSON, ERR_PAYLOAD, ERR_TIMEOUT
@@ -418,6 +419,28 @@ class TestRFRemoteControlDevice(unittest.TestCase):
 
         self.assertIn('key1', payload)
         self.assertIn('ver', payload['key1'], "key1 missing 'ver'")
+
+    def test_ir_rf_sends_same_bytes_with_preserve_spaces(self):
+        # IR/RF sends put a nested JSON string in a DP value; it must be compact on
+        # its own, not only because the default space-strip happened to compact it
+        button = base64.b64encode(json.dumps({"study_feq": "433", "ver": "2"}).encode()).decode()
+        sends = (
+            ('ir send', IRRemoteControlDevice, lambda d: d.send_button(IRRemoteControlDevice.pulses_to_base64([9000, 4500, 560, 560]))),
+            ('ir study', IRRemoteControlDevice, lambda d: d.study_start()),
+            ('rf send', RFRemoteControlDevice, lambda d: d.rf_send_button(button)),
+            ('rf send_cmd', RFRemoteControlDevice, lambda d: d.send_command('send_cmd', {'rf_type': 'sub_2g'})),
+        )
+        for name, cls, send in sends:
+            with self.subTest(name), patch.object(_xenon_mod.time, 'time', return_value=1700000000):
+                payloads = []
+                for preserve in (False, True):
+                    d = cls('DEVICE_ID_HERE', 'IP_ADDRESS_HERE', LOCAL_KEY, version=3.3, control_type=1,
+                            preserve_spaces=preserve)
+                    d._send_receive = MagicMock()
+                    send(d)
+                    payloads.append(d._send_receive.call_args[0][0].payload)
+                self.assertEqual(payloads[0], payloads[1])
+                self.assertNotIn(b' ', payloads[1])
 
 
 class TestGatewayWrongCidQueue(unittest.TestCase):
