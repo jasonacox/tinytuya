@@ -849,7 +849,7 @@ class TestSessionCrypto(unittest.TestCase):
         bad = good[:-5] + bytes([good[-5] ^ 1]) + good[-4:]
 
         d = tinytuya.OutletDevice('DEVICE_ID_HERE', 'IP_ADDRESS_HERE', LOCAL_KEY, version=3.5)
-        d._recv_all = lambda n: bad
+        d._recv_all = lambda n, sock=None: bad
         d.local_key = key
         with self.assertRaises(DecodeError):
             d._receive()
@@ -2773,6 +2773,16 @@ import threading
 import time
 
 
+class _SignallingSocket(_socket_mod.socket):
+    """Sets self.reading in recv(), so the test knows the read has started on
+    this socket (and not on one installed later)."""
+    reading = None
+
+    def recv(self, *args):
+        self.reading.set()
+        return super().recv(*args)
+
+
 class TestSocketPersistentOffWakesReceive(unittest.TestCase):
     """set_socketPersistent(False) from another thread must end a receive()
     that is blocked on a quiet device right away, not after the socket
@@ -2792,11 +2802,10 @@ class TestSocketPersistentOffWakesReceive(unittest.TestCase):
         self.addCleanup(d.close)
         ours, device_end = _socket_mod.socketpair()
         self.addCleanup(device_end.close)
-        ours.settimeout(10)
-        d.socket = ours
-        reading = threading.Event()
-        recv_all = d._recv_all
-        d._recv_all = lambda length: (reading.set(), recv_all(length))[1]
+        sock = _SignallingSocket(fileno=ours.detach())
+        sock.reading = reading = threading.Event()
+        sock.settimeout(10)
+        d.socket = sock
         ended = []
         reader = threading.Thread(target=lambda: (d.receive(), ended.append(time.monotonic())), daemon=True)
         reader.start()
@@ -2825,16 +2834,14 @@ class TestSocketPersistentOffWakesReceive(unittest.TestCase):
             self.addCleanup(s.close)
         new_peer.sendall(b'x')  # a reply meant for the other thread
 
-        class Swapping(_socket_mod.socket):
+        class Swapping(_SignallingSocket):
             def shutdown(self, how):
                 d.socket = new  # the sibling's reconnect lands between clear and wake
                 super().shutdown(how)
         sock = Swapping(fileno=ours.detach())
+        sock.reading = reading = threading.Event()
         sock.settimeout(10)
         d.socket = sock
-        reading = threading.Event()
-        recv_all = d._recv_all
-        d._recv_all = lambda length: (reading.set(), recv_all(length))[1]
         result = []
         reader = threading.Thread(target=lambda: result.append(d.receive()), daemon=True)
         reader.start()
@@ -2859,16 +2866,14 @@ class TestSocketPersistentOffWakesReceive(unittest.TestCase):
         ours, device_end = _socket_mod.socketpair()
         self.addCleanup(device_end.close)
 
-        class SlowClose(_socket_mod.socket):
+        class SlowClose(_SignallingSocket):
             def shutdown(self, how):
                 super().shutdown(how)
                 time.sleep(0.05)
         sock = SlowClose(fileno=ours.detach())
+        sock.reading = reading = threading.Event()
         sock.settimeout(10)
         d.socket = sock
-        reading = threading.Event()
-        recv_all = d._recv_all
-        d._recv_all = lambda length: (reading.set(), recv_all(length))[1]
         result = []
         reader = threading.Thread(target=lambda: result.append(d.receive()), daemon=True)
         reader.start()
@@ -2880,6 +2885,39 @@ class TestSocketPersistentOffWakesReceive(unittest.TestCase):
         listener.setblocking(False)
         with self.assertRaises(BlockingIOError, msg="receive() reconnected"):
             listener.accept()[0].close()
+
+
+class TestSocketSwappedBetweenHeaderAndBody(unittest.TestCase):
+    def test_body_is_not_read_from_a_new_socket(self):
+        # set_socketPersistent(False) and a sibling's reconnect land after the
+        # header read: the body must not be read from the new socket
+        d = tinytuya.Device('DEVICE_ID_HERE', '192.0.2.10', LOCAL_KEY, version=3.3,
+                            persist=True, connection_timeout=10)
+        self.addCleanup(d.close)
+        ours, device_end = _socket_mod.socketpair()
+        new, new_peer = _socket_mod.socketpair()
+        for s in (device_end, new, new_peer):
+            self.addCleanup(s.close)
+        frame = mh.pack_message(mh.TuyaMessage(1, 10, 0, b'{"dps":{"1":true}}' * 4, 0, True, 0x55AA, None))
+        device_end.sendall(frame)
+        new_peer.sendall(b'y' * len(frame))  # the sibling's reply
+
+        class SwapAfterHeader(_socket_mod.socket):
+            calls = 0
+
+            def recv(self, *args):
+                data = super().recv(*args)
+                SwapAfterHeader.calls += 1
+                if SwapAfterHeader.calls == 1:
+                    d.set_socketPersistent(False)
+                    d.socket = new
+                return data
+        sock = SwapAfterHeader(fileno=ours.detach())
+        sock.settimeout(10)
+        d.socket = sock
+        self.assertIsNone(d.receive())
+        self.assertIs(d.socket, new)
+        self.assertEqual(len(new.recv(4096, _socket_mod.MSG_PEEK)), len(frame))
 
 
 class TestSocketClearedDuringReceive(_WireTestCase):

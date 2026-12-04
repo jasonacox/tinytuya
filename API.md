@@ -215,6 +215,7 @@ d.set_version(3.3)
 
 #### `set_socketPersistent(persist)`
 Keep the TCP socket open between commands (`True`) or close after each one (`False`, default).
+Setting `False` from another thread ends a `receive()` blocked on the socket: it returns `None`, as on a timeout (on macOS, at the timeout).
 
 ```python
 d.set_socketPersistent(True)  # good for tight loops

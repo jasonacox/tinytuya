@@ -477,10 +477,11 @@ class XenonDevice(object):
             self.socket = None
             self.cache_clear()
 
-    def _recv_all(self, length):
+    def _recv_all(self, length, sock=None):
         tries = 2
         data = b''
-        sock = self.socket
+        if sock is None:
+            sock = self.socket
 
         while length > 0:
             newdata = sock.recv(length)
@@ -512,7 +513,8 @@ class XenonDevice(object):
         min_len = min_len_55AA if min_len_55AA < min_len_6699 else min_len_6699
         prefix_len = len( H.PREFIX_55AA_BIN )
 
-        data = self._recv_all( min_len )
+        sock = self.socket
+        data = self._recv_all( min_len, sock )
 
         # search for the prefix.  if not found, delete everything except
         # the last (prefix_len - 1) bytes and recv more to replace it
@@ -534,14 +536,14 @@ class XenonDevice(object):
                     prefix_offset = min(prefix_offset_55AA, prefix_offset_6699)
                 data = data[prefix_offset:]
 
-            data += self._recv_all( min_len - len(data) )
+            data += self._recv_all( min_len - len(data), sock )
             prefix_offset_55AA = data.find( H.PREFIX_55AA_BIN )
             prefix_offset_6699 = data.find( H.PREFIX_6699_BIN )
 
         header = parse_header(data)
         remaining = header.total_length - len(data)
         if remaining > 0:
-            data += self._recv_all( remaining )
+            data += self._recv_all( remaining, sock )
 
         if self._log.isEnabledFor(logging.DEBUG):
             self._log.debug("received data=%r", binascii.hexlify(data))
