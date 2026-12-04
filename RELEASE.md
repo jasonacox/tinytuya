@@ -1,5 +1,10 @@
 # RELEASE NOTES
 
+## Unreleased
+
+### New features
+* **Payloads: opt-in `preserve_spaces`**: the new `preserve_spaces` constructor option and `set_preserve_spaces(True)` keep spaces inside payload JSON (string values, and gateway sub-device ids like `15 87 03 B7` that some RF bridges use and that fail with `devid not found` when stripped), compacting only the separators; the default still removes every space. IR/RF Contrib sends now serialize their nested command compactly, so their bytes are the same either way. Via [#777](https://github.com/jasonacox/tinytuya/pull/777) by @empeee.
+
 ## v1.21.2 - Bulb Type Fix
 
 ### Bug fixes
