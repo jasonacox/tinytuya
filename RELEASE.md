@@ -1,5 +1,10 @@
 # RELEASE NOTES
 
+## Unreleased
+
+### Bug fixes
+* **v3.5 status query**: v3.5 devices are now polled with `{"data":{"dps":{}}}` instead of `{}`, which some v3.5 IR/RF hubs reject with `json obj data unvalid`. Earlier protocol versions are unchanged. Via [#764](https://github.com/jasonacox/tinytuya/pull/764) by @shirley-claw, from the suggestion in [#730](https://github.com/jasonacox/tinytuya/issues/730).
+
 ## v1.21.2 - Bulb Type Fix
 
 ### Bug fixes
