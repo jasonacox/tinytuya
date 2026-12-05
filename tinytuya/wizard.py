@@ -290,7 +290,7 @@ def wizard(color=True, retries=None, forcescan=False, nocloud=False, assume_yes=
         answer = input(subbold + '\nPoll local devices? ' + normal + '(Y/n): ')
     if answer.lower().find('n') < 0:
         tinytuya.scanner.SNAPSHOTFILE = SNAPSHOTFILE
-        result = tinytuya.scanner.poll_and_display( tuyadevices, color=color, scantime=retries, snapshot=True, forcescan=forcescan, poll_configured=poll_configured )
+        result = tinytuya.scanner.poll_and_display( tuyadevices, color=color, scantime=retries, snapshot=True, forcescan=forcescan, discover=discover, poll_configured=poll_configured )
         iplist = {}
         found = 0
         for itm in result:

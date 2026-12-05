@@ -1251,6 +1251,35 @@ class TestConfiguredDeviceScanner(unittest.TestCase):
                     runpy.run_module('tinytuya', run_name='__main__')
                     self.assertIs(run.call_args[1]['poll_configured'], not bool(flag))
 
+    def test_wizard_forwards_discover_to_poll_and_display(self):
+        import io
+        import os
+        import runpy
+        import sys
+        import tempfile
+        from contextlib import redirect_stdout
+        from tinytuya import scanner, wizard
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with patch.object(wizard, 'DEVICEFILE', os.path.join(tmpdir, 'devices.json')), \
+                    patch.object(wizard, 'CONFIGFILE', os.path.join(tmpdir, 'tinytuya.json')), \
+                    patch.object(wizard, 'SNAPSHOTFILE', os.path.join(tmpdir, 'snapshot.json')), \
+                    patch.object(scanner, 'SNAPSHOTFILE', os.path.join(tmpdir, 'snapshot.json')):
+                for discover in (True, False):
+                    with self.subTest(discover=discover), \
+                            patch.object(scanner, 'poll_and_display', return_value=[]) as poll, \
+                            redirect_stdout(io.StringIO()):
+                        wizard.wizard(color=False, nocloud=True, assume_yes=True, discover=discover)
+                        poll.assert_called_once()
+                        self.assertIs(poll.call_args[1]['discover'], discover)
+
+        for flag in ([], ['-no-broadcasts']):
+            with self.subTest(flag=flag), \
+                    patch.object(sys, 'argv', ['tinytuya', 'wizard'] + flag), \
+                    patch.object(wizard, 'wizard') as run:
+                runpy.run_module('tinytuya', run_name='__main__')
+                self.assertIs(run.call_args[1]['discover'], not bool(flag))
+
     def test_off_by_default_and_requires_poll(self):
         for kwargs in ({'poll_configured': False}, {'poll': False}):
             with self.subTest(**kwargs):
