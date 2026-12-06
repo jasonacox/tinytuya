@@ -5,6 +5,9 @@
 ### New features
 * **Payloads: opt-in `preserve_spaces`**: the new `preserve_spaces` constructor option and `set_preserve_spaces(True)` keep spaces inside payload JSON (string values, and gateway sub-device ids like `15 87 03 B7` that some RF bridges use and that fail with `devid not found` when stripped), compacting only the separators; the default still removes every space. IR/RF Contrib sends now serialize their nested command compactly, so their bytes are the same either way. Via [#777](https://github.com/jasonacox/tinytuya/pull/777) by @empeee.
 
+### Bug fixes
+* **Wizard: `-no-broadcasts` now applies to the poll step**: `wizard(discover=False)` and `python -m tinytuya wizard -no-broadcasts` now pass `discover` on to `poll_and_display()`, so the poll no longer listens for UDP broadcasts. Via [#781](https://github.com/jasonacox/tinytuya/pull/781) by @Nitefawkes, fixes [#780](https://github.com/jasonacox/tinytuya/issues/780).
+
 ## v1.21.2 - Bulb Type Fix
 
 ### Bug fixes
