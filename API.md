@@ -191,6 +191,7 @@ XenonDevice(
     port=6668,                # int
     max_simultaneous_dps=0,   # int  – Max DPs per CONTROL frame (0 = no limit)
     send_retry_limit=None,    # int  – Payload re-sends after a timeout (None = connection_retry_limit)
+    preserve_spaces=False,    # bool – Keep spaces inside JSON keys/values (see set_preserve_spaces)
 )
 ```
 
@@ -246,6 +247,22 @@ with `send_retry_limit=`.
 
 ```python
 d.set_sendRetryLimit(0)
+```
+
+#### `set_preserve_spaces(preserve)`
+By default every space is removed from the JSON payload before it is sent, which
+also changes string values and keys that contain spaces: `set_value(5, "hello world")`
+sends `"helloworld"`, and a gateway sub-device whose `cid` contains spaces (some RF
+bridges use ids like `15 87 03 B7`) is sent the wrong id and never answers. With
+`True`, the payload is serialized with compact separators instead, so only the
+whitespace between JSON tokens is dropped and spaces inside keys and values are kept.
+For a sub-device, set it on the child (the child builds its own payloads).
+Default: `False` (historical behavior). Can also be set at construction with
+`preserve_spaces=`.
+
+```python
+d.set_preserve_spaces(True)
+child = tinytuya.Device('SUB_DEVICE_ID', cid='15 87 03 B7', parent=gw, preserve_spaces=True)
 ```
 
 #### `set_socketRetryDelay(delay)`
