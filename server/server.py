@@ -293,7 +293,12 @@ def tuyaCloudRefresh():
     # on auth error, getdevices() will implode
     if cloud.error:
         return cloud.error
-    tuyadevices = cloud.getdevices(verbose=False, oldlist=tuyadevices, include_map=True)
+    newlist = cloud.getdevices(verbose=False, oldlist=tuyadevices, include_map=True)
+    if not isinstance(newlist, list):
+        # Error dict from the cloud - keep the current device list
+        print(" - Cloud Refresh Failed: %r" % newlist)
+        return newlist
+    tuyadevices = newlist
     tuyaSaveJson()
     print(f" - Cloud Refresh Complete: {len(tuyadevices)} devices")
     return {'devices': tuyadevices}
