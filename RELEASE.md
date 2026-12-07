@@ -4,7 +4,7 @@
 
 ### New features
 * **Payloads: opt-in `preserve_spaces`**: the new `preserve_spaces` constructor option and `set_preserve_spaces(True)` keep spaces inside payload JSON (string values, and gateway sub-device ids like `15 87 03 B7` that some RF bridges use and that fail with `devid not found` when stripped), compacting only the separators; the default still removes every space. IR/RF Contrib sends now serialize their nested command compactly, so their bytes are the same either way. Via [#777](https://github.com/jasonacox/tinytuya/pull/777) by @empeee.
-* **Server: `/cloud` routes**: `/cloud/status`, `/cloud/functions` and `/cloud/send` control devices through the Tuya Cloud when the server is not on their LAN. IR remotes behind an IR blaster hub are sent through the infrared API with their real keys, since the generic command endpoint reports success without transmitting. Via [#783](https://github.com/jasonacox/tinytuya/pull/783) by @caioffs.
+* **Server: `/cloud` routes**: `/cloud/status`, `/cloud/functions`, `/cloud/send` and `/cloud/toggle` control devices through the Tuya Cloud when the server is not on their LAN. IR remotes behind an IR blaster hub are sent through the infrared API with their real keys, since the generic command endpoint reports success without transmitting. Via [#783](https://github.com/jasonacox/tinytuya/pull/783) by @caioffs.
 
 ### Bug fixes
 * **Server**: a failed Tuya Cloud sync (e.g. error 1106) no longer overwrites `devices.json` with the error, which made `/numdevices` count the error's fields as devices; the current device list is kept. Via [#782](https://github.com/jasonacox/tinytuya/pull/782) by @caioffs.
