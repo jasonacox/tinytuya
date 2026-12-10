@@ -270,7 +270,7 @@ class XenonDevice(object):
             version=3.1, # pylint: disable=W0621
             persist=False, cid=None, node_id=None, parent=None,
             connection_retry_limit=5, connection_retry_delay=5, port=TCPPORT,
-            max_simultaneous_dps=0, send_retry_limit=None
+            max_simultaneous_dps=0, send_retry_limit=None, preserve_spaces=False
     ):
         """
         Represents a Tuya device.
@@ -283,6 +283,10 @@ class XenonDevice(object):
                 after a receive timeout or connection error. None (default)
                 keeps the historical behavior (same as connection_retry_limit);
                 0 sends each payload exactly once.
+            preserve_spaces (bool, optional): Keep spaces inside JSON keys and
+                values when building payloads (see set_preserve_spaces()).
+                False (default) keeps the historical behavior of removing
+                every space.
             cid (str: Optional sub device id. Default to None.
             node_id (str: alias for cid)
             parent (object: gateway device this device is a child of)
@@ -311,6 +315,9 @@ class XenonDevice(object):
         # connection error; None keeps the historical behavior (same limit as
         # connection retries). 0 = send each payload exactly once.
         self.sendRetryLimit = send_retry_limit
+        # False = remove every space from payload JSON (historical behavior);
+        # True = compact separators only, so spaces inside keys/values survive
+        self.preserve_spaces = preserve_spaces
         self.version = 0
         self.version_str = None
         self.version_bytes = None
@@ -1301,6 +1308,15 @@ class XenonDevice(object):
         set_socketRetryLimit())."""
         self.sendRetryLimit = limit
 
+    def set_preserve_spaces(self, preserve):
+        """Keep spaces inside JSON keys and values when building payloads.
+        By default (False) every space is removed from the serialized JSON,
+        which also mangles string values and sub-device ids that contain
+        spaces. True serializes with compact separators instead, so only the
+        whitespace between JSON tokens is dropped.  For a sub-device, set it
+        on the child: the child builds its own payloads."""
+        self.preserve_spaces = preserve
+
     def _send_retry_limit_for(self, from_child=None):
         """The send_retry_limit for a send by this device, possibly on behalf of a
         child: the child's wins, then this device's.  None when neither is set
@@ -1491,10 +1507,14 @@ class XenonDevice(object):
         # Create byte buffer from hex data
         if json_data == "":
             payload = ""
+        elif self.preserve_spaces:
+            # devices reject whitespace between tokens, so compact the
+            # separators but keep spaces inside keys and values
+            payload = json.dumps(json_data, separators=(',', ':'))
         else:
             payload = json.dumps(json_data)
-        # if spaces are not removed device does not respond!
-        payload = payload.replace(" ", "")
+            # if spaces are not removed device does not respond!
+            payload = payload.replace(" ", "")
         payload = payload.encode("utf-8")
         self._log.debug("building command %s payload=%r", command, payload)
 

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### New features
+* **Payloads: opt-in `preserve_spaces`**: the new `preserve_spaces` constructor option and `set_preserve_spaces(True)` keep spaces inside payload JSON (string values, and gateway sub-device ids like `15 87 03 B7` that some RF bridges use and that fail with `devid not found` when stripped), compacting only the separators; the default still removes every space. IR/RF Contrib sends now serialize their nested command compactly, so their bytes are the same either way. Via [#777](https://github.com/jasonacox/tinytuya/pull/777) by @empeee.
+
 ### Bug fixes
 * **Closing a persistent socket ends a blocked read**: `set_socketPersistent(False)` now shuts the socket down before closing it, so a `receive()` blocked in another thread returns `None` at once, as on a timeout, instead of waiting out the connection timeout (5 s by default) and then reconnecting to listen (on macOS it still ends at the timeout, without reconnecting). On a non-persistent device, a receive-only read whose socket another thread closes or clears (`set_socketPersistent(False)` or `close()`), also a call with a payload that already got its ACK, now ends without reconnecting and returns `None` (or the ACK message when `decode_response` is False and the close came before its next read). Via [#779](https://github.com/jasonacox/tinytuya/pull/779) by @luukvisser.
 

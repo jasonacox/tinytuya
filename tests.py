@@ -21,6 +21,7 @@ import base64
 
 import tinytuya
 from tinytuya.Contrib.RFRemoteControlDevice import RFRemoteControlDevice
+from tinytuya.Contrib.IRRemoteControlDevice import IRRemoteControlDevice
 from tinytuya.core import message_helper as mh
 from tinytuya.core.exceptions import DecodeError
 from tinytuya.core.error_helper import ERR_CONNECT, ERR_JSON, ERR_PAYLOAD, ERR_TIMEOUT
@@ -145,6 +146,46 @@ class TestXenonDevice(unittest.TestCase):
         self.assertEqual(d.payload_dict[tinytuya.CONTROL]['command']['data'], {})
         msg = d.generate_payload(tinytuya.CONTROL)
         self.assertNotIn('dps', json.loads(msg.payload.decode('utf-8'))['data'])
+
+    def test_payload_strips_spaces_by_default(self):
+        # historical behavior, kept as the default: every space is removed,
+        # including inside string values and a sub-device cid
+        gw = tinytuya.Device('GATEWAY_ID', 'IP_ADDRESS_HERE', LOCAL_KEY, version=3.3)
+        child = tinytuya.Device('CHILD_ID', cid='15 87 03 B7', parent=gw)
+        self.assertFalse(child.preserve_spaces)
+        payload = child.generate_payload(tinytuya.CONTROL, {'5': 'hello world'}).payload
+        self.assertNotIn(b' ', payload)
+        self.assertEqual(json.loads(payload)['cid'], '158703B7')
+        self.assertEqual(json.loads(payload)['dps'], {'5': 'helloworld'})
+
+    def test_preserve_spaces_keeps_keys_and_values(self):
+        gw = tinytuya.Device('GATEWAY_ID', 'IP_ADDRESS_HERE', LOCAL_KEY, version=3.3)
+        child = tinytuya.Device('CHILD_ID', cid='15 87 03 B7', parent=gw)
+        child.set_preserve_spaces(True)
+        payload = child.generate_payload(tinytuya.CONTROL, {'5': 'hello world'}).payload
+        self.assertEqual(json.loads(payload)['cid'], '15 87 03 B7')
+        self.assertEqual(json.loads(payload)['dps'], {'5': 'hello world'})
+        # still no whitespace between JSON tokens
+        self.assertNotIn(b', ', payload)
+        self.assertNotIn(b': ', payload)
+
+    def test_preserve_spaces_constructor_option(self):
+        d = tinytuya.Device('DEVICE_ID_HERE', 'IP_ADDRESS_HERE', LOCAL_KEY, version=3.3, preserve_spaces=True)
+        self.assertTrue(d.preserve_spaces)
+        d.set_preserve_spaces(False)
+        self.assertFalse(d.preserve_spaces)
+
+    def test_preserve_spaces_same_bytes_without_spaces_in_values(self):
+        # payloads with no spaces inside keys or values are byte-identical in both modes
+        for version in (3.1, 3.3, 3.4, 3.5):
+            with self.subTest(version=version), patch.object(_xenon_mod.time, 'time', return_value=1700000000):
+                d = tinytuya.Device('DEVICE_ID_HERE', 'IP_ADDRESS_HERE', LOCAL_KEY, version=version)
+                for command, data in ((tinytuya.CONTROL, {'1': True, '2': 50, '3': 'white'}),
+                                      (tinytuya.DP_QUERY, None), (tinytuya.HEART_BEAT, None)):
+                    d.set_preserve_spaces(False)
+                    stripped = d.generate_payload(command, data).payload
+                    d.set_preserve_spaces(True)
+                    self.assertEqual(d.generate_payload(command, data).payload, stripped)
 
     def test_set_colour_A(self):
         # arrange
@@ -378,6 +419,28 @@ class TestRFRemoteControlDevice(unittest.TestCase):
 
         self.assertIn('key1', payload)
         self.assertIn('ver', payload['key1'], "key1 missing 'ver'")
+
+    def test_ir_rf_sends_same_bytes_with_preserve_spaces(self):
+        # IR/RF sends put a nested JSON string in a DP value; it must be compact on
+        # its own, not only because the default space-strip happened to compact it
+        button = base64.b64encode(json.dumps({"study_feq": "433", "ver": "2"}).encode()).decode()
+        sends = (
+            ('ir send', IRRemoteControlDevice, lambda d: d.send_button(IRRemoteControlDevice.pulses_to_base64([9000, 4500, 560, 560]))),
+            ('ir study', IRRemoteControlDevice, lambda d: d.study_start()),
+            ('rf send', RFRemoteControlDevice, lambda d: d.rf_send_button(button)),
+            ('rf send_cmd', RFRemoteControlDevice, lambda d: d.send_command('send_cmd', {'rf_type': 'sub_2g'})),
+        )
+        for name, cls, send in sends:
+            with self.subTest(name), patch.object(_xenon_mod.time, 'time', return_value=1700000000):
+                payloads = []
+                for preserve in (False, True):
+                    d = cls('DEVICE_ID_HERE', 'IP_ADDRESS_HERE', LOCAL_KEY, version=3.3, control_type=1,
+                            preserve_spaces=preserve)
+                    d._send_receive = MagicMock()
+                    send(d)
+                    payloads.append(d._send_receive.call_args[0][0].payload)
+                self.assertEqual(payloads[0], payloads[1])
+                self.assertNotIn(b' ', payloads[1])
 
 
 class TestGatewayWrongCidQueue(unittest.TestCase):
@@ -2510,6 +2573,23 @@ class TestWireBehavior(_WireTestCase):
                 self.assertEqual(child_b.set_value(1, False)['dps'], {'1': False})
                 self.assertEqual(fake.children['cidB'], {'1': False})
 
+    def test_gateway_child_cid_with_spaces(self):
+        # some RF bridges name sub-devices like "15 87 03 B7"; with preserve_spaces
+        # the id reaches the gateway intact, so status and writes round-trip
+        for version in (3.3, 3.5):
+            with self.subTest(version=version):
+                if version >= 3.5 and not HAS_GCM:
+                    self.skipTest("crypto backend has no GCM support")
+                fake = self.attach(FakeTuyaDevice(version, dev_id='GATEWAY_ID', children={'15 87 03 B7': {'3': 100}}))
+                gw = tinytuya.Device('GATEWAY_ID', '192.0.2.10', LOCAL_KEY, version=version, persist=True)
+                self.addCleanup(gw.close)
+                child = tinytuya.Device('CHILD_ID', cid='15 87 03 B7', parent=gw, preserve_spaces=True)
+                self.assertEqual(child.status()['dps'], {'3': 100})
+                self.assertEqual(child.set_value(2, 50)['dps'], {'2': 50})
+                self.assertEqual(fake.children['15 87 03 B7'], {'3': 100, '2': 50})
+                for _, request in fake.requests:
+                    self.assertEqual(request.get('cid') or request['data']['cid'], '15 87 03 B7')
+
 
 class TestSendRetryLimitWire(_WireTestCase):
     """send_retry_limit must bound payload re-sends after a lost reply or a
@@ -3519,6 +3599,7 @@ API_BASELINE = {
     'XenonDevice.set_socketNODELAY': 'nodelay',
     'XenonDevice.set_socketRetryLimit': 'limit',
     'XenonDevice.set_sendRetryLimit': 'limit',
+    'XenonDevice.set_preserve_spaces': 'preserve',
     'XenonDevice.set_socketRetryDelay': 'delay',
     'XenonDevice.set_socketTimeout': 's',
     'XenonDevice.set_sendWait': 's',
@@ -3674,7 +3755,7 @@ class TestApiContract(unittest.TestCase):
         # attribute behind each setter and the default API.md states for it
         attrs = {'set_socketNODELAY': 'socketNODELAY', 'set_socketRetryLimit': 'socketRetryLimit',
                  'set_socketRetryDelay': 'socketRetryDelay', 'set_socketTimeout': 'connection_timeout',
-                 'set_sendWait': 'sendWait', 'set_retry': 'retry'}
+                 'set_sendWait': 'sendWait', 'set_retry': 'retry', 'set_preserve_spaces': 'preserve_spaces'}
         text = '\n'.join(l for _, l in _api_md_sections()['XenonDevice (Base Class)'])
         d = tinytuya.Device('DEVICE_ID_HERE', '192.0.2.10', LOCAL_KEY, version=3.3)
         for setter, attr in attrs.items():
