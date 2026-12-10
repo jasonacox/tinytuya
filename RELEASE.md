@@ -3,7 +3,7 @@
 ## Unreleased
 
 ### Bug fixes
-* **Closing a persistent socket ends a blocked read**: `set_socketPersistent(False)` now shuts the socket down before closing it, so a `receive()` blocked in another thread returns `None` at once, as on a timeout, instead of waiting out the connection timeout (5 s by default) and then reconnecting to listen. Via [#779](https://github.com/jasonacox/tinytuya/pull/779) by @luukvisser.
+* **Closing a persistent socket ends a blocked read**: `set_socketPersistent(False)` now shuts the socket down before closing it, so a `receive()` blocked in another thread returns `None` at once, as on a timeout, instead of waiting out the connection timeout (5 s by default) and then reconnecting to listen (on macOS it still ends at the timeout, without reconnecting). On a non-persistent device, a receive-only read whose socket another thread closes or clears (`set_socketPersistent(False)` or `close()`), also a call with a payload that already got its ACK, now ends without reconnecting and returns `None` (or the ACK message when `decode_response` is False and the close came before its next read). Via [#779](https://github.com/jasonacox/tinytuya/pull/779) by @luukvisser.
 
 ## v1.21.2 - Bulb Type Fix
 

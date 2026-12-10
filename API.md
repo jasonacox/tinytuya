@@ -215,7 +215,7 @@ d.set_version(3.3)
 
 #### `set_socketPersistent(persist)`
 Keep the TCP socket open between commands (`True`) or close after each one (`False`, default).
-Setting `False` from another thread ends a `receive()` blocked on the socket: it returns `None`, as on a timeout (on macOS, at the timeout).
+Setting `False` from another thread ends a `receive()` blocked on the socket: it returns `None`, as on a timeout, without reconnecting (on macOS, at the timeout). On a non-persistent device, a read whose socket another thread closes with `close()` also ends without reconnecting (`close()` does not wake it on Linux or macOS, so there it ends at its timeout).
 
 ```python
 d.set_socketPersistent(True)  # good for tight loops

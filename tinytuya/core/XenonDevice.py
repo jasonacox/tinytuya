@@ -9,6 +9,7 @@ import logging
 import os
 import socket
 import struct
+import threading
 import time
 import sys
 
@@ -20,6 +21,10 @@ from .message_helper import MessagePayload, TuyaMessage, pack_message, unpack_me
 from . import command_types as CT, header as H
 
 log = logging.getLogger(__name__)
+
+# Per thread: (device, socket) of the _send_receive() call running in this thread,
+# see XenonDevice._with_socket()
+_CALL = threading.local()
 
 class _DeviceLogAdapter(logging.LoggerAdapter):
     """
@@ -471,15 +476,34 @@ class XenonDevice(object):
         # existing socket active
         return True
 
+    def _with_socket(self, sock, func):
+        """Run func() with `sock` as the socket of the call in this thread: _receive() and
+        _recv_all() read from it, whatever self.socket is by then.  A thread-local instead
+        of an argument, so overrides of _receive() and _recv_all() keep their signature."""
+        previous = getattr(_CALL, 'used', None)
+        _CALL.used = (self, sock)
+        try:
+            return func()
+        finally:
+            _CALL.used = previous
+
+    def _call_socket(self):
+        """The socket of the call running in this thread, or None"""
+        used = getattr(_CALL, 'used', None)
+        if used is not None and used[0] is self:
+            return used[1]
+        return None
+
     def _check_socket_close(self, force=False):
         if (force or not self.socketPersistent) and self.socket:
             self.socket.close()
             self.socket = None
             self.cache_clear()
 
-    def _recv_all(self, length, sock=None):
+    def _recv_all(self, length):
         tries = 2
         data = b''
+        sock = self._call_socket()
         if sock is None:
             sock = self.socket
 
@@ -488,7 +512,7 @@ class XenonDevice(object):
             if not newdata or len(newdata) == 0:
                 self._log.debug("_recv_all(): no data? %r", newdata)
                 if self.socket is not sock:
-                    # set_socketPersistent(False) shut it down from another thread
+                    # another thread closed or replaced it, e.g. set_socketPersistent(False)
                     raise ConnectionAbortedError('socket closed by another thread')
                 # connection closed?
                 tries -= 1
@@ -506,6 +530,13 @@ class XenonDevice(object):
         # make sure to use the parent's self.seqno and session key
         if self.parent:
             return self.parent._receive()
+        if self._call_socket() is None:
+            # not called by a call that holds a socket: read self.socket once, for the whole frame
+            return self._with_socket(self.socket, self._receive_frame)
+        return self._receive_frame()
+
+    def _receive_frame(self):
+        """The body of _receive(): one frame from the socket of the call in this thread"""
         # message consists of header + retcode + [data] + crc (4 or 32) + footer
         min_len_55AA = struct.calcsize(H.MESSAGE_HEADER_FMT_55AA) + 4 + 4 + len(H.SUFFIX_BIN)
         # message consists of header + iv + retcode + [data] + crc (16) + footer
@@ -513,8 +544,7 @@ class XenonDevice(object):
         min_len = min_len_55AA if min_len_55AA < min_len_6699 else min_len_6699
         prefix_len = len( H.PREFIX_55AA_BIN )
 
-        sock = self.socket
-        data = self._recv_all( min_len, sock )
+        data = self._recv_all( min_len )
 
         # search for the prefix.  if not found, delete everything except
         # the last (prefix_len - 1) bytes and recv more to replace it
@@ -536,14 +566,14 @@ class XenonDevice(object):
                     prefix_offset = min(prefix_offset_55AA, prefix_offset_6699)
                 data = data[prefix_offset:]
 
-            data += self._recv_all( min_len - len(data), sock )
+            data += self._recv_all( min_len - len(data) )
             prefix_offset_55AA = data.find( H.PREFIX_55AA_BIN )
             prefix_offset_6699 = data.find( H.PREFIX_6699_BIN )
 
         header = parse_header(data)
         remaining = header.total_length - len(data)
         if remaining > 0:
-            data += self._recv_all( remaining, sock )
+            data += self._recv_all( remaining )
 
         if self._log.isEnabledFor(logging.DEBUG):
             self._log.debug("received data=%r", binascii.hexlify(data))
@@ -639,9 +669,15 @@ class XenonDevice(object):
         dev_type = self.dev_type
         do_send = True
         msg = None
+        sock = None
         self.raw_recv = []
         self.cmd_retcode = None
         while not success:
+            if payload is None and sock is not None and self.socket is not sock and not self.socketPersistent:
+                # another thread closed or cleared this call's socket after its last read
+                # (set_socketPersistent(False) or close()): end as when the retries run out,
+                # without reading or connecting again
+                return None if decode_response else msg
             # open up socket if device is available
             sock_result = self._get_socket(False)
             if sock_result is not True:
@@ -663,7 +699,7 @@ class XenonDevice(object):
                         time.sleep(self.sendWait)  # give device time to respond
                 if getresponse:
                     do_send = False
-                    rmsg = self._receive()
+                    rmsg = self._with_socket(sock, self._receive)
                     # device may send null ack (28 byte) response before a full response
                     # consider it an ACK and do not retry the send even if we do not get a full response
                     if rmsg:
@@ -725,14 +761,16 @@ class XenonDevice(object):
                     return error_json(ERR_PAYLOAD)
             except Exception as err:
                 if payload is None and self.socket is not sock and not self.socketPersistent:
-                    # set_socketPersistent(False) closed the socket under this receive-only
-                    # call: return as on a timeout, and leave any new socket alone
+                    # another thread closed or cleared the socket under this receive-only
+                    # call (set_socketPersistent(False) or close()): return as on a
+                    # timeout, and leave any new socket alone
                     return None
                 # likely network or connection error
                 do_send = True
                 retries += 1
                 # toss old socket and get new one
                 self._check_socket_close(True)
+                sock = None  # closed by this call itself, not by another thread
                 self._log.debug(
                     "Network connection error in _send_receive() - retry %s/%s",
                     retries, retry_limit(), exc_info=True
@@ -1237,9 +1275,10 @@ class XenonDevice(object):
         if sock and not persist:
             self.socket = None
             # shutdown() wakes a recv() blocked on this socket in another thread
+            # (AttributeError: a stand-in socket without shutdown())
             try:
                 sock.shutdown(socket.SHUT_RDWR)
-            except OSError:
+            except (OSError, AttributeError):
                 pass
             sock.close()
             self.cache_clear()
