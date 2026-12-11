@@ -3096,6 +3096,22 @@ class TestSocketSwappedDuringReceive(_SocketCase, unittest.TestCase):
         with self.assertRaises(DecodeError):
             d._recv_all(4)
 
+    def test_close_clears_the_socket_before_closing_it(self):
+        # where close() wakes a read blocked in another thread (Windows), the woken
+        # read must already see the socket cleared, or it reconnects
+        d = self.device(persist=True)
+        seen = []
+
+        class Recording(_socket_mod.socket):
+            def close(self):
+                seen.append(d.socket is self)
+                super().close()
+        ours, device_end = self.pair()
+        d.socket = Recording(fileno=ours.detach())
+        d.close()
+        self.assertEqual(seen, [False])
+        self.assertIsNone(d.socket)
+
     def test_set_socket_persistent_false_on_an_unconnected_socket(self):
         # shutdown() raises ENOTCONN on a socket that never connected: it is still closed
         d = self.device(persist=True)
@@ -3150,7 +3166,6 @@ class TestSocketSwappedDuringReceive(_SocketCase, unittest.TestCase):
         with patch.object(d, '_receive', side_effect=receive):
             self.assertEqual(d.receive(), {'dps': {'1': True}})
         self.assertUntouched(new, b'y' * 64)
-
 
 
 class TestSocketClearedDuringReceive(_SocketCase, _WireTestCase):

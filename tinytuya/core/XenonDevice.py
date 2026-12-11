@@ -1352,14 +1352,14 @@ class XenonDevice(object):
 
     def close(self):
         # In case we have a lingering socket connection, close it
+        # clear it first: a read woken by the close() in another thread must see it gone
+        sock, self.socket = self.socket, None
         try:
-            if self.socket:
-                # self.socket.shutdown(socket.SHUT_RDWR)
-                self.socket.close()
+            if sock:
+                # sock.shutdown(socket.SHUT_RDWR)
+                sock.close()
         except:
             pass
-
-        self.socket = None
 
     @staticmethod
     def find(did):
