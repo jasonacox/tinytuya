@@ -697,7 +697,7 @@ class XenonDevice(object):
                 if payload is not None and do_send:
                     self._log.debug("sending payload")
                     enc_payload = self._encode_message(payload) if type(payload) == MessagePayload else payload
-                    self.socket.sendall(enc_payload)
+                    sock.sendall(enc_payload)
                     try:
                         self.raw_sent = parse_header(enc_payload)
                     except:
@@ -767,7 +767,7 @@ class XenonDevice(object):
                     self._check_socket_close(True)
                     return error_json(ERR_PAYLOAD)
             except Exception as err:
-                if payload is None and self.socket is not sock and not self.socketPersistent:
+                if payload is None and (sock is None or self.socket is not sock) and not self.socketPersistent:
                     # another thread closed or cleared the socket under this receive-only
                     # call (set_socketPersistent(False) or close()): return as on a
                     # timeout, and leave any new socket alone

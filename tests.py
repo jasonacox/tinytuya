@@ -3112,6 +3112,43 @@ class TestSocketSwappedDuringReceive(_SocketCase, unittest.TestCase):
         self.assertEqual(seen, [False])
         self.assertIsNone(d.socket)
 
+    def test_cancel_before_the_call_takes_its_socket(self):
+        # the close lands right after _get_socket() succeeded, before the call took
+        # the socket: the call ends as a cancel, without connecting again
+        d = self.device(persist=True, connection_timeout=10)
+        ours, device_end = self.pair()
+        d.socket = ours
+        real = d._get_socket
+
+        def get_socket(renew):
+            result = real(renew)
+            d.set_socketPersistent(False)
+            return result
+        with patch.object(d, '_get_socket', side_effect=get_socket) as gs:
+            self.assertIsNone(d.receive())
+        self.assertEqual(gs.call_count, 1)
+
+    def test_send_uses_the_socket_the_call_took(self):
+        # a sibling replaces the socket while the payload is encoded: the command
+        # goes out on the call's own socket, the one it then reads
+        d = self.device(version=3.1, persist=True, connection_timeout=10)
+        ours, device_end = self.pair(timeout=10)
+        new, new_peer = self.pair(timeout=0.5)
+        device_end.sendall(self.REPLY_31)
+        d.socket = ours
+        real = d._encode_message
+
+        def encode(msg):
+            d.socket = new
+            return real(msg)
+        with patch.object(d, '_encode_message', side_effect=encode):
+            d.status()
+        device_end.settimeout(0.5)
+        self.assertTrue(device_end.recv(4096))
+        new_peer.setblocking(False)
+        with self.assertRaises(BlockingIOError, msg="the command went to the new socket"):
+            new_peer.recv(4096)
+
     def test_set_socket_persistent_false_on_an_unconnected_socket(self):
         # shutdown() raises ENOTCONN on a socket that never connected: it is still closed
         d = self.device(persist=True)
