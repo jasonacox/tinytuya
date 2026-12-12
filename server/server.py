@@ -28,6 +28,15 @@ Description
         /cloudconfig/{apiKey}/{apiSecret}/{apiRegion}/{apiDeviceID}
                                         - Sets the Tuya Cloud API login info
         /offline                        - List of registered devices that are offline
+        /cloud/status/{DeviceID}|{DeviceName}
+                                        - Device status via Tuya Cloud
+        /cloud/functions/{DeviceID}|{DeviceName}
+                                        - List commands the device accepts via Tuya Cloud
+        /cloud/toggle/{DeviceID}|{DeviceName}
+                                        - Toggle device power via Tuya Cloud
+        /cloud/send/{DeviceID}|{DeviceName}/{Code}/{Value}
+                                        - Send {Code} via Tuya Cloud, optional {Value}
+                                          (IR remotes: a key from /cloud/functions)
         /delayoff/{DeviceID}|{DeviceName}/{Time}
                                         - Turn off device with delay
 
@@ -293,7 +302,13 @@ def tuyaCloudRefresh():
     # on auth error, getdevices() will implode
     if cloud.error:
         return cloud.error
-    tuyadevices = cloud.getdevices(verbose=False, oldlist=tuyadevices, include_map=True)
+    newlist = cloud.getdevices(verbose=False, oldlist=tuyadevices, include_map=True)
+    if not isinstance(newlist, list):
+        # Error dict from the cloud - keep the current device list
+        print(" - Cloud Refresh Failed: %r" % newlist)
+        return newlist
+    tuyadevices = newlist
+    globals()['_irremotes'] = None
     tuyaSaveJson()
     print(f" - Cloud Refresh Complete: {len(tuyadevices)} devices")
     return {'devices': tuyadevices}
@@ -306,6 +321,184 @@ def getDeviceIdByName(name):
             id = deviceslist[key]['id']
             break
     return (id)
+
+_cloud = None
+_cloudkey = None
+_cloudlock = threading.Lock()
+
+def getCloud():
+    # Return a cached Cloud object, rebuilt when the cloud config changes
+    global _cloud, _cloudkey
+    key = tuple(cloudconfig.get(k, '') for k in ('apiKey', 'apiSecret', 'apiRegion', 'apiDeviceID'))
+    if not all(key):
+        return None
+    with _cloudlock:
+        if _cloud is None or _cloudkey != key or _cloud.error:
+            _cloud = tinytuya.Cloud(apiRegion=key[2], apiKey=key[0], apiSecret=key[1], apiDeviceID=key[3])
+            _cloudkey = key
+        return _cloud
+
+def cloudDeviceId(name):
+    # Find a registered (devices.json) device by ID or name
+    nameuq = urllib.parse.unquote(name)
+    for x in tuyadevices:
+        if x.get('id') == nameuq or x.get('name') == nameuq:
+            return x['id']
+    return None
+
+def cloudValue(value):
+    # Convert a URL value to the matching JSON type
+    value = urllib.parse.unquote(value)
+    if value.lower() == "true":
+        return True
+    if value.lower() == "false":
+        return False
+    if value.startswith('"'):
+        return value.split('"')[1]
+    if value.lstrip('-').isnumeric():
+        return int(value)
+    return value
+
+def cloudCommand(path):
+    # /cloud/status/{dev}, /cloud/functions/{dev}, /cloud/toggle/{dev}, /cloud/send/{dev}/{code}[/{value}]
+    parts = path.split('/')[2:]
+    if len(parts) < 2 or parts[0] not in ('status', 'functions', 'send', 'toggle'):
+        return {"Error": "Syntax error in cloud command URL.", "url": path}
+    cloud = getCloud()
+    if cloud is None:
+        return {"Error": "Cloud API config missing."}
+    if cloud.error:
+        return cloud.error
+    id = cloudDeviceId(parts[1])
+    if not id:
+        return {"Error": "Device not found in devices.json.", "id": urllib.parse.unquote(parts[1])}
+    remote = irRemote(cloud, id)
+    if parts[0] == 'status':
+        return cloud.getstatus(id)
+    if parts[0] == 'functions':
+        if remote:
+            return irKeys(cloud, remote, id)
+        return cloud.getfunctions(id)
+    if parts[0] == 'toggle':
+        if len(parts) != 2:
+            return {"Error": "Syntax error in cloud toggle URL.", "url": path}
+        return cloudToggle(cloud, remote, id)
+    if len(parts) not in (3, 4) or not parts[2]:
+        return {"Error": "Syntax error in cloud send URL.", "url": path}
+    code = urllib.parse.unquote(parts[2])
+    value = cloudValue(parts[3]) if len(parts) == 4 else None
+    log.debug("Cloud send %s: %s=%r", id, code, value)
+    if remote:
+        result = irSend(cloud, remote, id, code, value)
+        if code.lower() in ('poweron', 'poweroff') and result.get('success'):
+            setPowerState(id, code.lower() == 'poweron')
+        return result
+    return cloud.sendcommand(id, {"commands": [{"code": code, "value": code if value is None else value}]})
+
+# IR remotes (sub-devices of an IR blaster hub) only react to the infrared API,
+# the generic device command endpoint accepts them but nothing is transmitted.
+_irremotes = None
+IR_AC_CODES = {'poweron': ('power', 1), 'poweroff': ('power', 0),
+               'power': ('power', None), 't': ('temp', None), 'temp': ('temp', None),
+               'm': ('mode', None), 'mode': ('mode', None), 'f': ('wind', None), 'wind': ('wind', None)}
+
+def irRemote(cloud, id):
+    # Map remote_id -> {hub, category_id} by asking every IR hub for its remotes
+    global _irremotes
+    if _irremotes is None:
+        remotes = {}
+        for x in tuyadevices:
+            if x.get('category') != 'wnykq' or x.get('sub'):
+                continue
+            r = cloud.cloudrequest('/v1.0/infrareds/%s/remotes' % x['id'])
+            for rem in (r.get('result') or []) if isinstance(r, dict) else []:
+                remotes[rem['remote_id']] = {'hub': x['id'], 'category_id': int(rem['category_id'])}
+        _irremotes = remotes
+    return _irremotes.get(id)
+
+def irKeys(cloud, remote, id):
+    return cloud.cloudrequest('/v2.0/infrareds/%s/remotes/%s/keys' % (remote['hub'], id))
+
+def irSend(cloud, remote, id, code, value):
+    hub = remote['hub']
+    if remote['category_id'] == 5:
+        # Air conditioner: state based command (power/mode/temp/wind)
+        name, fixed = IR_AC_CODES.get(code.lower(), (None, None))
+        if name is None:
+            return {"Error": "Unknown air conditioner code (use PowerOn, PowerOff, T, M, F).", "code": code}
+        value = fixed if fixed is not None else value
+        if value is None:
+            return {"Error": "Value required for this code.", "code": code}
+        if isinstance(value, bool):
+            value = int(value)
+        return cloud.cloudrequest('/v1.0/infrareds/%s/air-conditioners/%s/command' % (hub, id),
+                                  action='POST', post={"code": name, "value": value})
+    keys = irKeys(cloud, remote, id)
+    keylist = (keys.get('result') or {}).get('key_list', []) if isinstance(keys, dict) else []
+    match = [k for k in keylist if k['key'] == code] or [k for k in keylist if k['key'].lower() == code.lower()]
+    if not match:
+        return {"Error": "Unknown key for this remote.", "code": code, "keys": [k['key'] for k in keylist]}
+    k = match[0]
+    return cloud.cloudrequest('/v2.0/infrareds/%s/remotes/%s/command' % (hub, id), action='POST',
+                              post={"category_id": remote['category_id'], "key_id": k['key_id'], "key": k['key']})
+
+# Last power state sent to IR remotes that cannot report it (e.g. lights with
+# separate PowerOn/PowerOff keys), so /cloud/toggle knows which one to send.
+CLOUDSTATEFILE = os.getenv("CLOUDSTATEFILE", "cloudstate.json")
+_powerstate = None
+
+def getPowerState(id):
+    global _powerstate
+    if _powerstate is None:
+        try:
+            with open(CLOUDSTATEFILE) as f:
+                _powerstate = json.load(f)
+        except (OSError, ValueError):
+            _powerstate = {}
+    return _powerstate.get(id)
+
+def setPowerState(id, on):
+    getPowerState(id)
+    _powerstate[id] = bool(on)
+    try:
+        with open(CLOUDSTATEFILE, 'w') as f:
+            json.dump(_powerstate, f, indent=4)
+    except OSError:
+        log.debug("Unable to save %s", CLOUDSTATEFILE)
+
+def cloudToggle(cloud, remote, id):
+    # Flip a device's power with one call, whatever kind of device it is
+    if remote and remote['category_id'] == 5:
+        # Air conditioner: the cloud keeps its state
+        st = cloud.cloudrequest('/v2.0/infrareds/%s/remotes/%s/ac/status' % (remote['hub'], id))
+        if not st.get('success'):
+            return st
+        on = str(st['result'].get('power')) != '1'
+        result = irSend(cloud, remote, id, 'PowerOn' if on else 'PowerOff', None)
+    elif remote:
+        keys = irKeys(cloud, remote, id)
+        names = [k['key'] for k in (keys.get('result') or {}).get('key_list', [])] if isinstance(keys, dict) else []
+        if any(n.lower() == 'power' for n in names):
+            # A single power key already toggles; the state is unknown
+            return dict(irSend(cloud, remote, id, 'power', None), toggled="power")
+        if not any(n.lower() == 'poweron' for n in names) or not any(n.lower() == 'poweroff' for n in names):
+            return {"Error": "No power keys on this remote.", "keys": names}
+        on = not getPowerState(id)
+        result = irSend(cloud, remote, id, 'PowerOn' if on else 'PowerOff', None)
+        if result.get('success'):
+            setPowerState(id, on)
+    else:
+        # Regular device: flip the first boolean switch it reports
+        st = cloud.getstatus(id)
+        if not st.get('success'):
+            return st
+        sw = [x for x in st.get('result', []) if isinstance(x.get('value'), bool)
+              and (x['code'].startswith('switch') or x['code'] == 'power')]
+        if not sw:
+            return {"Error": "No on/off switch found on this device.", "status": st.get('result')}
+        on = not sw[0]['value']
+        result = cloud.sendcommand(id, {"commands": [{"code": sw[0]['code'], "value": on}]})
+    return dict(result, toggled="on" if on else "off")
 
 # Threads
 def tuyalisten(port):
@@ -448,7 +641,11 @@ class handler(BaseHTTPRequestHandler):
                     ("/delayoff/{DeviceID}|{DeviceName}/{SwitchNo}/{Time}", "Turn off device with delay of 10 secs, optional {SwitchNo}/{Time}"),
                     ("/sync", "Fetches the device list and local keys from the Tuya Cloud API"),
                     ("/cloudconfig/{apiKey}/{apiSecret}/{apiRegion}/{apiDeviceID}", "Sets the Tuya Cloud API login info"),
-                    ("/offline", "List of registered devices that are offline")]
+                    ("/offline", "List of registered devices that are offline"),
+                    ("/cloud/status/{DeviceID}|{DeviceName}", "Device status via Tuya Cloud"),
+                    ("/cloud/functions/{DeviceID}|{DeviceName}", "List commands the device accepts via Tuya Cloud"),
+                    ("/cloud/toggle/{DeviceID}|{DeviceName}", "Toggle device power via Tuya Cloud"),
+                    ("/cloud/send/{DeviceID}|{DeviceName}/{Code}/{Value}", "Send {Code} via Tuya Cloud, optional {Value} (IR remotes: a key from /cloud/functions)")]
             message = json.dumps(cmds)
         elif self.path == '/stats':
             # Give Internal Stats
@@ -654,6 +851,8 @@ class handler(BaseHTTPRequestHandler):
                 retrytimer = time.time() + RETRYTIME
                 retrydevices['*'] = 1
                 cloudcreds = all(cfg)
+        elif self.path.startswith('/cloud/'):
+            message = json.dumps(cloudCommand(self.path))
         elif self.path == '/offline':
             message = json.dumps(offlineDevices())
         elif self.path == '/scan':
