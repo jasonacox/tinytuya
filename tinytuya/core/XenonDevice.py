@@ -692,6 +692,9 @@ class XenonDevice(object):
                 self._check_socket_close(True)
                 return error_json( sock_result if sock_result else ERR_OFFLINE )
             sock = self.socket
+            if payload is None and sock is None and not self.socketPersistent:
+                # cleared by another thread since _get_socket(): a cancel, as above
+                return None if decode_response else msg
             # send request to device
             try:
                 if payload is not None and do_send:
@@ -767,7 +770,7 @@ class XenonDevice(object):
                     self._check_socket_close(True)
                     return error_json(ERR_PAYLOAD)
             except Exception as err:
-                if payload is None and (sock is None or self.socket is not sock) and not self.socketPersistent:
+                if payload is None and self.socket is not sock and not self.socketPersistent:
                     # another thread closed or cleared the socket under this receive-only
                     # call (set_socketPersistent(False) or close()): return as on a
                     # timeout, and leave any new socket alone

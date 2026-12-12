@@ -3114,19 +3114,28 @@ class TestSocketSwappedDuringReceive(_SocketCase, unittest.TestCase):
 
     def test_cancel_before_the_call_takes_its_socket(self):
         # the close lands right after _get_socket() succeeded, before the call took
-        # the socket: the call ends as a cancel, without connecting again
+        # the socket, and a sibling connects again before the read: the call ends as
+        # a cancel, without connecting again or touching the new socket
         d = self.device(persist=True, connection_timeout=10)
         ours, device_end = self.pair()
+        new, new_peer = self.pair(timeout=0.5)
+        new_peer.sendall(b'y' * 64)  # the sibling's reply
         d.socket = ours
-        real = d._get_socket
+        real_get_socket, real_receive = d._get_socket, d._receive
 
         def get_socket(renew):
-            result = real(renew)
+            result = real_get_socket(renew)
             d.set_socketPersistent(False)
             return result
-        with patch.object(d, '_get_socket', side_effect=get_socket) as gs:
+
+        def receive():
+            d.socket = new
+            return real_receive()
+        with patch.object(d, '_get_socket', side_effect=get_socket) as gs, \
+                patch.object(d, '_receive', side_effect=receive):
             self.assertIsNone(d.receive())
         self.assertEqual(gs.call_count, 1)
+        self.assertUntouched(new, b'y' * 64)
 
     def test_send_uses_the_socket_the_call_took(self):
         # a sibling replaces the socket while the payload is encoded: the command
