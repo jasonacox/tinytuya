@@ -993,7 +993,7 @@ The `key1` attribute is a base64 string that contains the IR signal. You can ext
 
 You need to repeat these steps for each button (cloud logging is not always sequential).
 
-A community-maintained library of captured IR codes is available at [acturcato/ir-codes-for-tinytuya](https://github.com/acturcato/ir-codes-for-tinytuya) — `head`/`key` code sets for air conditioners, TVs, fans and other IR-controlled devices. Contributions of new brands and models are welcome.
+A community-maintained library of captured IR codes is available at [acturcato/ir-codes-for-tinytuya](https://github.com/acturcato/ir-codes-for-tinytuya) — `head`/`key` code sets, starting with air conditioners. Contributions of other brands and devices are welcome.
 
 #### Version 3.3 - Sensor Type
 
