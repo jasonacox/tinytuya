@@ -731,7 +731,7 @@ class IRRemoteControlDevice(Device):
             # they are different, use 'head type 2'
             else:
                 bit_time_types[encoding_type] = 2
-                symbols_available = list(IRRemoteControlDevice.KEY1_SYMBOL_LIST[2:])
+                symbols_available = list(IRRemoteControlDevice.KEY1_SYMBOL_LIST[3 if pat_next_max[0] else 2:]) # '$' is taken when there is a one bit
 
             # start assigning times to symbols
             # the common/0/1 symbols were already set above

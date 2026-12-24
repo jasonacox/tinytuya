@@ -1,5 +1,10 @@
 # RELEASE NOTES
 
+## Unreleased
+
+### Bug fixes
+* **IRRemoteControlDevice**: `pulses_to_head_key()` no longer gives the time of the one bit and another time the same symbol (`$`) in a type 2 head. Codes whose mark and zero space differ (Sharp, JVC, many air conditioners) came out with wrong pulse times, so the device sent a different signal. `pronto_to_head_key()` uses the same function.
+
 ## v1.22.0 - Clean Socket Shutdown & Preserved Spaces
 
 ### New features
