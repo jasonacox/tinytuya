@@ -23,6 +23,11 @@ API Functions - The server listens for GET requests on local port 8888:
     /cloudconfig/{apiKey}/{apiSecret}/{apiRegion}/{apiDeviceID}   
                                                - Sets the Tuya Cloud API login info
     /offline                                   - List of registered devices that are offline
+    /cloud/status/{DeviceID}|{DeviceName}       - Device status via Tuya Cloud
+    /cloud/functions/{DeviceID}|{DeviceName}    - List commands the device accepts via Tuya Cloud
+    /cloud/toggle/{DeviceID}|{DeviceName}      - Toggle device power via Tuya Cloud
+    /cloud/send/{DeviceID}|{DeviceName}/{Code}/{Value}
+                                               - Send {Code} via Tuya Cloud, optional {Value} (IR remotes: a key from /cloud/functions)
 ```
 
 Note! If you use {DeviceName} instead of {DeviceID}, make sure your Device Names are absolutely unique! Otherwise you will get funny results.
