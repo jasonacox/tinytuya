@@ -631,7 +631,7 @@ TinyTuya sets `self.dev_type` and rebuilds internal payload dictionary according
 * Uses `cid` (child id) inserted into JSON; the library selects gateway payload templates based on registered child devices (`self.children`), not a special `dev_type`.
 * 3.4/3.5 Zigbee control encloses `{ "protocol":5, "t":"int", "data":{"cid":"...","dps":{...}}}` inside encrypted payload.
 * Extended operations use `LAN_EXT_STREAM` (0x40) with `reqType` selectors (e.g. `subdev_online_stat_query`).
-* Metering sub-devices that don't self-report fresh voltage/current/power can't be refreshed over LAN; see [docs/zigbee-subdevice-metering.md](docs/zigbee-subdevice-metering.md) for the cloud-side `protocol:31` query.
+* Some metering sub-devices don't self-report fresh voltage/current/power. No way to refresh these over LAN has been found (tested on a v3.5 gateway); see [docs/zigbee-subdevice-metering.md](docs/zigbee-subdevice-metering.md) for the cloud-side `protocol:31` query.
 
 ---
 ## Receiving & Decoding Summary

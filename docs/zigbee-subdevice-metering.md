@@ -90,6 +90,8 @@ def decode(frame, key):
 
 The MQTT username and password are tied to a session. They are derived from a Smart Life / Tuya Smart **mobile-app** login, not from an IoT Platform (OpenAPI) project. The pure-Python [tuya-mobile](https://github.com/AboveColin/tuya-mobile) project does the signed login and derives the credentials. Without it, you can capture them once from the app. They expire, so a long-running client has to log in again.
 
+> **Warning:** `tuya-mobile` is a small third-party project. It is not part of TinyTuya, and it needs your Smart Life login. Look over its code before giving it your account details.
+
 Use your own account and your own devices. Because this is the app's private channel, a broker change or a changed app login can break it without notice.
 
 ## Typical setup
