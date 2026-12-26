@@ -443,6 +443,43 @@ class TestRFRemoteControlDevice(unittest.TestCase):
                 self.assertNotIn(b' ', payloads[1])
 
 
+class TestIRHeadKey(unittest.TestCase):
+    """pulses_to_head_key() must give a pair that head_key_to_pulses() turns back
+    into the same pulses."""
+
+    def test_captured_type_2_code(self):
+        # an air conditioner code from a device log (#786); '@', '#' and '$' are the
+        # mark, zero and one times, so '%' is the first symbol for any other time
+        head, key = '020ed800000000000500150016003c00a700c0', '02%%0030B24D7B84E01F@^'
+        pulses = IRRemoteControlDevice.head_key_to_pulses(head, key)
+        new_head, new_key = IRRemoteControlDevice.pulses_to_head_key(pulses, fudge=0)
+        self.assertEqual(new_head.lower(), head)
+        self.assertEqual(new_key[2:], key[2:])  # without the send count
+        self.assertEqual(IRRemoteControlDevice.head_key_to_pulses(new_head, new_key), pulses)
+
+    def test_round_trip(self):
+        # (name, head type, mark, zero space, one space, start, end)
+        protocols = (
+            ('NEC', '01', 560, 560, 1690, [9000, 4500], [560, 40000]),
+            ('Sharp', '02', 320, 680, 1680, [], [320, 43000]),
+            ('JVC', '02', 440, 640, 1680, [8400, 4200], [440, 22000]),
+            ('only zeros', '02', 320, 680, 680, [3400, 1700], []),
+        )
+        for name, head_type, mark, zero, one, start, end in protocols:
+            with self.subTest(name):
+                pulses = list(start)
+                for bit in '100000101110110':
+                    pulses += [mark, one if bit == '1' else zero]
+                pulses += end
+                head, key = IRRemoteControlDevice.pulses_to_head_key(pulses)
+                self.assertEqual(head[:2], head_type)
+                result = IRRemoteControlDevice.head_key_to_pulses(head, key)
+                self.assertEqual(len(result), len(pulses))
+                for expected, actual in zip(pulses, result):
+                    # times are stored in units of 26.3 us (38 kHz)
+                    self.assertAlmostEqual(expected, actual, delta=14)
+
+
 class TestGatewayWrongCidQueue(unittest.TestCase):
     """Updates queued for a different child are stored as (child, result) tuples;
     receive() must hand back only the result dict."""
