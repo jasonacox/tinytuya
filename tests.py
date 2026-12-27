@@ -98,6 +98,24 @@ class TestXenonDevice(unittest.TestCase):
         self.assertEqual(result_cmd, tinytuya.CONTROL)
         self.assertDictEqual(result_payload, {"uid":"DEVICE_ID_HERE","devId":"DEVICE_ID_HERE","t":"","dps":{"102":6666}})
 
+    def test_set_timer_guards_none_status_and_empty_dps(self):
+        d = tinytuya.OutletDevice('DEVICE_ID_HERE', 'IP_ADDRESS_HERE', LOCAL_KEY)
+        d.set_version(3.1)
+        d._send_receive = MagicMock()
+
+        d.status = lambda nowait=False: None
+        self.assertIsNone(d.set_timer(6666))
+
+        empty_dps = {"devId": "DEVICE_ID", "dps": {}}
+        d.status = lambda nowait=False: empty_dps
+        self.assertEqual(d.set_timer(6666), empty_dps)
+
+        err_status = {"Error": "timeout", "Err": "902"}
+        d.status = lambda nowait=False: err_status
+        self.assertEqual(d.set_timer(6666), err_status)
+
+        d._send_receive.assert_not_called()
+
     def test_set_status(self):
         # arrange
         d = tinytuya.OutletDevice('DEVICE_ID_HERE', 'IP_ADDRESS_HERE', LOCAL_KEY)

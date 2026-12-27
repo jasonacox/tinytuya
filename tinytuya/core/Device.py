@@ -179,7 +179,7 @@ class Device(XenonDevice):
         # Query status, pick last device id as that is probably the timer
         if dps_id == 0:
             status = self.status()
-            if "dps" in status:
+            if isinstance(status, dict) and isinstance(status.get("dps"), dict) and status["dps"]:
                 devices = status["dps"]
                 devices_numbers = list(devices.keys())
                 try:
