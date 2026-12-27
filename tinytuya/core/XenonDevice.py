@@ -759,16 +759,35 @@ class XenonDevice(object):
                 # wait a bit before retrying
                 time.sleep(0.1)
             except DecodeError as err:
-                self._log.debug("Error decoding received data - read retry %s/%s", recv_retries, max_recv_retries, exc_info=True)
-                recv_retries += 1
-                if recv_retries > max_recv_retries:
-                    # we recieved at least 1 valid message with a null payload, so the send was successful
-                    if partial_success:
-                        self._check_socket_close()
-                        return None
-                    # no valid messages received
+                if payload is None and self.socket is not sock and not self.socketPersistent:
+                    # another thread closed or cleared the socket under this receive-only
+                    # call (set_socketPersistent(False) or close()): return as on a
+                    # timeout, and leave any new socket alone
+                    return None
+                if self.socket is sock:
                     self._check_socket_close(True)
-                    return error_json(ERR_PAYLOAD)
+                sock = None  # closed by this call itself, not by another thread
+                if partial_success:
+                    # we received at least 1 valid message with a null payload, so the send was successful
+                    self._log.debug("Error decoding follow-up data after partial success", exc_info=True)
+                    return None
+                if payload is not None:
+                    do_send = True
+                    retries += 1
+                    self._log.debug("Error decoding received data - send retry %s/%s", retries, retry_limit(), exc_info=True)
+                    if retries > retry_limit():
+                        self._log.debug(
+                            "Exceeded tinytuya send retry limit (%s)",
+                            retry_limit()
+                        )
+                        return error_json(ERR_PAYLOAD)
+                else:
+                    self._log.debug("Error decoding received data - read retry %s/%s", recv_retries, max_recv_retries, exc_info=True)
+                    recv_retries += 1
+                    if recv_retries > max_recv_retries:
+                        return error_json(ERR_PAYLOAD)
+                # wait a bit before retrying
+                time.sleep(0.1)
             except Exception as err:
                 if payload is None and self.socket is not sock and not self.socketPersistent:
                     # another thread closed or cleared the socket under this receive-only
