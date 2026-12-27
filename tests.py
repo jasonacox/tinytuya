@@ -3504,16 +3504,41 @@ class TestDecodeErrorClosesSocket(_WireTestCase):
         if not HAS_GCM:
             self.skipTest('crypto backend has no GCM support')
         fake = FakeTuyaDevice(3.5, dps={'1': True})
-        sockets = self._attach_eof(fake)
+        self._attach_eof(fake)
         fake.corrupt_tags = 1
         d = tinytuya.Device('DEVICE_ID_HERE', '192.0.2.10', LOCAL_KEY, version=3.5, send_retry_limit=0)
         self.addCleanup(d.close)
 
         with self.assertLogs(_xenon_mod.log, logging.DEBUG):
             res = d.status()
-        self.assertEqual(res['Err'], str(ERR_PAYLOAD))
-        self.assertTrue(sockets[0].closed)
-        self.assertIsNone(d.socket)
+        self.assertEqual(res['Err'], str(ERR_TIMEOUT))
+        self.assertEqual(fake.connections, 1)
+        self.assertEqual(len(fake.requests), 1)
+
+    def test_corrupt_gcm_tag_recovers_following_good_frame(self):
+        if not HAS_GCM:
+            self.skipTest('crypto backend has no GCM support')
+        fake = FakeTuyaDevice(3.5, dps={'1': True})
+        sockets = self._attach_eof(fake)
+        d = tinytuya.Device('DEVICE_ID_HERE', '192.0.2.10', LOCAL_KEY, version=3.5, persist=True, send_retry_limit=0)
+        self.addCleanup(d.close)
+
+        real_rb = fake.receive_bytes
+
+        def bad_then_good(data):
+            good = real_rb(data)
+            if len(fake.requests) == 1:
+                bad = bytearray(good)
+                bad[-20] ^= 0xFF
+                return bytes(bad) + good
+            return good
+        fake.receive_bytes = bad_then_good
+
+        with self.assertLogs(_xenon_mod.log, logging.DEBUG):
+            res = d.status()
+        self.assertEqual(res['dps'], {'1': True})
+        self.assertFalse(sockets[0].closed)
+        self.assertIs(d.socket, sockets[0])
         self.assertEqual(fake.connections, 1)
         self.assertEqual(len(fake.requests), 1)
 
