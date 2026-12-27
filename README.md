@@ -303,6 +303,8 @@ The "Err" number will be one of these:
 * 913 (ERR_CLOUD) - Error Response from Tuya Cloud
 * 914 (ERR_KEY_OR_VER) - Check device key or version
 
+`status()` can also return `None`. Unless you used `nowait=True`, the device accepted the request but sent no data, so don't treat it as success. Some devices, such as certain camera pet feeders, never answer a status request and only report changes as they happen. For those, keep the connection open with `set_socketPersistent(True)` and read the reports with `receive()`.
+
 ### Example Usage
 
 See the sample python script [test.py](test.py) for an OutletDevice example or look in the [examples](examples) directory for other scripts.
