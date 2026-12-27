@@ -4,6 +4,7 @@
 
 ### Bug fixes
 * **IRRemoteControlDevice**: `pulses_to_head_key()` no longer gives the time of the one bit and another time the same symbol (`$`) in a type 2 head. Codes whose mark and zero space differ (Sharp, JVC, many air conditioners) came out with wrong pulse times, so the device sent a different signal. `pronto_to_head_key()` uses the same function. Via [#792](https://github.com/jasonacox/tinytuya/pull/792) by @Claniel.
+* **RFRemoteControlDevice**: `rf_send_key()` now sends every key of a list or tuple. Each one was stored as `key1`, so only the last was sent. By @omarmohelal.
 
 ## v1.22.0 - Clean Socket Shutdown & Preserved Spaces
 
