@@ -11,3 +11,7 @@ Below are some helpful tutorials on setting up and using TinyTuya to control dev
 * “Hacking an IoT Home”: New opportunities for cyber security education combining remote learning with cyber-physical systems by Phil Legg, Thomas Higgs, Pennie Spruhan, Jonathan White and Ian Johnson,
 Computer Science Research Centre, University of the West of England, Bristol, UK - [PDF](https://uwe-repository.worktribe.com/OutputFile/7337415)
 * HOW TO - Get All Local Tuya Keys (ALL KEYS, SIMPLE, NO SOLDERING) by Mark Watt Tech - [YouTube Video](https://www.youtube.com/watch?v=YKvGYXw-_cE)
+
+## Notes
+
+* [Fresh metering from Zigbee sub-devices](zigbee-subdevice-metering.md): why some gateway plugs/breakers don't report fresh voltage/current/power, and how the app's `protocol:31` query gets it (from [#789](https://github.com/jasonacox/tinytuya/issues/789)).
