@@ -470,7 +470,7 @@ class BulbDevice(Device):
             if (not 1 <= scene <= 4):
                 raise ValueError('set_scene: The value for scene needs to be between 1 and 4.')
             dps_values = {
-                self.dpset['mode']: self.DPS_MODE_SCENE + '_' + str(scene)
+                'mode': self.DPS_MODE_SCENE + '_' + str(scene)
             }
         else:
             scene = '%02x' % int(scene)
