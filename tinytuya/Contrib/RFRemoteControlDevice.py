@@ -227,9 +227,8 @@ class RFRemoteControlDevice(IRRemoteControlDevice):
         elif type(keys) == str:
             data = { 'key1': { 'code': keys, 'delay': 0, 'intervals': 0, 'times': 5 } }
         elif type(keys) in (list, tuple):
-            i = 1
             data = {}
-            for k in keys:
+            for i, k in enumerate(keys, 1):
                 kkey = 'key%d' % i
                 if type(k) == dict:
                     data[kkey] = k

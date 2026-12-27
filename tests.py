@@ -350,6 +350,17 @@ class TestXenonDevice(unittest.TestCase):
         self.assertEqual(result_cmd, expected_cmd)
         self.assertDictEqual(result_payload, expected_payload)
 
+    def test_set_scene_A(self):
+        # Type A bulbs have no scene data DP: the scene number is part of the mode DP
+        d = build_mock_bulb('A')
+        d.set_bulb_type('A')
+
+        d.set_scene(3)
+
+        result_cmd, result_payload = get_results_from_mock(d)
+        self.assertEqual(result_cmd, tinytuya.CONTROL)
+        self.assertDictEqual(result_payload['dps'], {'2': 'scene_3'})
+
     def test_percentage_raises_when_unconfigured(self):
         # Regression test: calling *_percentage() before bulb detection,
         # with nowait=True and no cached status, should raise RuntimeError
@@ -375,6 +386,16 @@ def build_mock_rf():
 
 
 class TestRFRemoteControlDevice(unittest.TestCase):
+    def test_rf_send_key_list_sends_every_key(self):
+        d = build_mock_rf()
+        keys = ['aa01', {'code': 'bb02', 'delay': 0, 'intervals': 0, 'times': 3}]
+
+        d.rf_send_key(keys, [0] * 12, [0] * 12, [0] * 8, [0] * 24, [0] * 29, [0] * 11)
+
+        command = json.loads(d.set_value.call_args[0][1])
+        self.assertEqual(command['key1']['code'], 'aa01')
+        self.assertEqual(command['key2']['code'], 'bb02')
+
     def test_rf_decode_button_returns_dict(self):
         # Bug 1: rf_decode_button was missing the () call on base64.b64decode,
         # causing it to always return None instead of the decoded JSON dict.
