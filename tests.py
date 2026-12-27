@@ -350,6 +350,17 @@ class TestXenonDevice(unittest.TestCase):
         self.assertEqual(result_cmd, expected_cmd)
         self.assertDictEqual(result_payload, expected_payload)
 
+    def test_set_scene_A(self):
+        # Type A bulbs have no scene data DP: the scene number is part of the mode DP
+        d = build_mock_bulb('A')
+        d.set_bulb_type('A')
+
+        d.set_scene(3)
+
+        result_cmd, result_payload = get_results_from_mock(d)
+        self.assertEqual(result_cmd, tinytuya.CONTROL)
+        self.assertDictEqual(result_payload['dps'], {'2': 'scene_3'})
+
     def test_percentage_raises_when_unconfigured(self):
         # Regression test: calling *_percentage() before bulb detection,
         # with nowait=True and no cached status, should raise RuntimeError
