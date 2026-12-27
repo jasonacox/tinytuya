@@ -2951,6 +2951,7 @@ class TestSendRetryLimitWire(_WireTestCase):
         self.assertEqual(fake.connections, 4)
 
 
+import select
 import threading
 import time
 
@@ -3395,6 +3396,166 @@ class TestSocketClearedDuringReceive(_SocketCase, _WireTestCase):
             result = d.status()
         self.assertEqual(result['dps'], {'1': True})
         self.assertEqual(fake.connections, 2)
+
+
+class _PairSocket(_socket_mod.socket):
+    """One end of a real socketpair: sendall() hands the data to a FakeTuyaDevice at
+    once and queues its answer on the other end, so a test can close the device
+    side for real, without threads or waiting."""
+
+    def __init__(self, device):
+        ours, self.device_end = _socket_mod.socketpair()
+        super().__init__(ours.family, ours.type, ours.proto, fileno=ours.detach())
+        self.device = device
+
+    def setsockopt(self, *args):
+        pass
+
+    def connect(self, address):
+        self.device.connect()
+
+    def sendall(self, data):
+        if self.device_end.fileno() == -1:
+            return  # a send into a link the device closed is accepted, then lost
+        reply = self.device.receive_bytes(data)
+        if reply:
+            self.device_end.sendall(reply)
+
+    def device_push(self, dps):
+        fake = self.device
+        self.device_end.sendall(fake._frame(CMD.STATUS, fake._seal(fake._status(dps), True), 0))
+
+    def device_close(self):
+        self.device_end.close()
+        select.select([self], [], [], 5)  # until the close has arrived
+
+
+class TestSendOnClosedPersistentSocket(_WireTestCase):
+    """A device closes an idle connection, often right after pushing a last status.
+    The next command must go out on a new connection, exactly once."""
+
+    needs_rdhup = unittest.skipUnless(hasattr(select, 'poll') and hasattr(select, 'POLLRDHUP'),
+                                      'a close behind unread data is only visible with POLLRDHUP')
+
+    def _open(self, version, persist=True, **device_kw):
+        """A device after a first status(), its fake and the list of sockets it opened"""
+        if version >= 3.5 and not HAS_GCM:
+            self.skipTest('crypto backend has no GCM support')
+        fake, sockets = FakeTuyaDevice(version, dps={'1': False}), []
+
+        def make_sock(family, kind):
+            sockets.append(_PairSocket(fake))
+            self.addCleanup(sockets[-1].close)
+            self.addCleanup(sockets[-1].device_end.close)
+            return sockets[-1]
+        names = ('AF_INET', 'AF_INET6', 'SOCK_STREAM', 'IPPROTO_TCP', 'TCP_NODELAY', 'MSG_PEEK', 'timeout')
+        sockmod = types.SimpleNamespace(**{n: getattr(_socket_mod, n) for n in names})
+        sockmod.socket = make_sock
+        self._patch(_xenon_mod, 'socket', sockmod)
+        d = tinytuya.Device('DEVICE_ID_HERE', '192.0.2.10', LOCAL_KEY, version=version, persist=persist, **device_kw)
+        self.addCleanup(d.close)
+        self.assertEqual(d.status()['dps'], {'1': False})
+        fake.requests.clear()
+        return d, fake, sockets
+
+    def assertSentOnce(self, fake, connections):
+        self.assertEqual([cmd for cmd, _ in fake.requests],
+                         [CMD.CONTROL_NEW if fake.version >= 3.4 else CMD.CONTROL])
+        self.assertEqual(fake.dps, {'1': True})
+        self.assertEqual(fake.connections, connections)
+
+    def _check_closed(self, push, nowait):
+        for version in (3.3, 3.4, 3.5):
+            with self.subTest(version=version):
+                # send_retry_limit=0: the command is not re-sent, its first send must work
+                d, fake, sockets = self._open(version, send_retry_limit=0)
+                if push:
+                    sockets[0].device_push({'1': False})
+                sockets[0].device_close()
+                result = d.set_value('1', True, nowait=nowait)
+                self.assertSentOnce(fake, connections=2)
+                self.assertEqual(sockets[0].fileno(), -1)
+                if nowait:
+                    self.assertIsNone(result)
+                else:
+                    self.assertNotIn('Err', result or {})
+                    self.assertNotEqual((result or {}).get('dps'), {'1': False})  # not the old push
+
+    def test_close_then_nowait(self):
+        self._check_closed(push=False, nowait=True)
+
+    @needs_rdhup
+    def test_push_and_close_then_nowait(self):
+        self._check_closed(push=True, nowait=True)
+
+    @needs_rdhup
+    def test_push_and_close_then_wait(self):
+        self._check_closed(push=True, nowait=False)
+
+    def test_close_without_poll(self):
+        # e.g. Windows: select() and a peek still find a close with nothing unread before it
+        self._patch(_xenon_mod, 'select', types.SimpleNamespace(select=select.select))
+        self._check_closed(push=False, nowait=True)
+
+    def test_open_link_keeps_unread_push(self):
+        for poll in (True, False):
+            with self.subTest(poll=poll):
+                if not poll:
+                    self._patch(_xenon_mod, 'select', types.SimpleNamespace(select=select.select))
+                d, fake, sockets = self._open(3.3)
+                sockets[0].device_push({'1': 'pushed'})
+                self.assertIsNone(d.set_value('1', True, nowait=True))
+                self.assertSentOnce(fake, connections=1)
+                self.assertEqual(d.receive()['dps'], {'1': 'pushed'})
+
+    @needs_rdhup
+    def test_receive_still_returns_last_push(self):
+        # receive-only calls are not checked: the last status is read, not dropped
+        d, fake, sockets = self._open(3.3)
+        sockets[0].device_push({'1': 'pushed'})
+        sockets[0].device_close()
+        self.assertEqual(d.receive()['dps'], {'1': 'pushed'})
+        self.assertEqual(fake.connections, 1)
+
+    def test_child_send_reconnects_parent(self):
+        parent, fake, sockets = self._open(3.4)
+        fake.children = {'child-cid': {'1': False}}
+        child = tinytuya.Device('CHILD_ID_HERE', cid='child-cid', parent=parent)
+        sockets[0].device_close()
+        child.set_value('1', True, nowait=True)
+        self.assertEqual(fake.children, {'child-cid': {'1': True}})
+        self.assertEqual((len(fake.requests), fake.connections, fake.negotiations), (1, 2, 2))
+
+    def test_non_persistent_is_not_checked(self):
+        d, fake, sockets = self._open(3.3, persist=False)
+        with patch.object(d, '_peer_closed') as check:
+            d.set_value('1', True, nowait=True)
+        check.assert_not_called()
+        self.assertSentOnce(fake, connections=2)
+
+    def test_device_that_closes_every_connection(self):
+        # the new connection is not checked again, so this cannot reconnect in a loop
+        d, fake, sockets = self._open(3.4, connection_retry_limit=1)
+        sockets[0].device_close()
+        real_connect = fake.connect
+
+        def connect_and_drop():
+            real_connect()
+            sockets[-1].device_close()
+        fake.connect = connect_and_drop
+        self.assertIn('Err', d.set_value('1', True, nowait=True))
+        self.assertEqual(fake.connections, 2)
+        self.assertEqual(fake.requests, [])
+
+    def test_monitored_device_is_left_to_the_monitor(self):
+        # Monitor sets the retry limits to 0 and reconnects by itself: a command must
+        # not open a socket its selector does not know about
+        d, fake, sockets = self._open(3.3)
+        d.socketRetryLimit = d.sendRetryLimit = 0
+        sockets[0].device_close()
+        self.assertIn('Err', d.heartbeat(nowait=True))
+        self.assertIsNone(d.socket)
+        self.assertEqual(fake.connections, 1)
 
 
 # ---------------------------------------------------------------------------

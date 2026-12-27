@@ -7,6 +7,7 @@ import json
 from hashlib import md5, sha256
 import logging
 import os
+import select
 import socket
 import struct
 import threading
@@ -507,6 +508,20 @@ class XenonDevice(object):
             self.socket = None
             self.cache_clear()
 
+    def _peer_closed(self, sock):
+        """True if the device has closed its end of `sock`.  Reads nothing from it, and
+        never raises: when the check is not possible the socket counts as open."""
+        try:
+            if hasattr(select, 'poll') and hasattr(select, 'POLLRDHUP'):
+                # also seen behind unread data: devices often push a last status, then close
+                poller = select.poll()
+                poller.register(sock, select.POLLRDHUP)
+                return bool(poller.poll(0))
+            # Windows, macOS: a close is only seen once everything before it has been read
+            return bool(select.select([sock], [], [], 0)[0]) and sock.recv(1, socket.MSG_PEEK) == b''
+        except Exception:
+            return False
+
     def _recv_all(self, length):
         tries = 2
         data = b''
@@ -685,6 +700,13 @@ class XenonDevice(object):
                 # (set_socketPersistent(False) or close()): end as when the retries run out,
                 # without reading or connecting again
                 return None if decode_response else msg
+            if payload is not None and do_send and self.socketPersistent:
+                # devices close idle connections, and a send on one is lost without an error.
+                # Anything unread on it is dropped: it is older than the command.
+                sock = self.socket
+                if sock is not None and self._peer_closed(sock) and self.socket is sock:
+                    self._log.debug("device closed the connection, opening a new one")
+                    self._check_socket_close(True)
             # open up socket if device is available
             sock_result = self._get_socket(False)
             if sock_result is not True:
