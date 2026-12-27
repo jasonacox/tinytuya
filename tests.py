@@ -572,6 +572,21 @@ class TestCloudDeviceLog(unittest.TestCase):
         c, calls = self._cloud(pages=10)
         c.getdevicelog('0123456789abcdef', size=50)
         self.assertEqual(len(calls), 1)
+
+
+class TestCloudMappingUnits(unittest.TestCase):
+    def test_only_temperature_units_are_rewritten(self):
+        units = ['cm', 'sec', 'pcs', 'c', 'f', '°c', '℃', '℉', '秒']
+        src = [{'code': 'code%d' % i, 'dp_id': i, 'type': 'Integer', 'values': json.dumps({'unit': unit})}
+               for i, unit in enumerate(units)]
+        mapping = {}
+
+        tinytuya.Cloud._build_mapping(src, mapping)
+
+        self.assertEqual([mapping[str(i)]['values']['unit'] for i in range(len(units))],
+                         ['cm', 'sec', 'pcs', '°C', '°F', '°C', '°C', '°F', 's'])
+
+
 class TestDeviceLogContext(unittest.TestCase):
     """Debug lines from device methods carry the device ID; logger names stay __name__ (#746)."""
 

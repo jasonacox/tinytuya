@@ -872,7 +872,11 @@ class Cloud(object):
                     if values['unit']:
                         # normalize some unicode and temperature units
                         # not sure what a good replacement for '份' is (seen in a pet feeder)
-                        values['unit'] = values['unit'].replace('℉','°F').replace('℃','°C').replace('f','°F').replace('c','°C').replace('秒','s')
+                        unit = values['unit'].replace('℉','°F').replace('℃','°C').replace('秒','s')
+                        # only a bare "f" or "c" is a temperature: "cm", "sec", etc. contain those letters too
+                        if unit in ('f', 'c', '°f', '°c'):
+                            unit = '°' + unit[-1].upper()
+                        values['unit'] = unit
 
                 # Tuya's 'JSON' mapping type is an ordered dict, but python's dict is not!  so, save the raw value as well
                 if mapp['type'].lower() == 'json':
