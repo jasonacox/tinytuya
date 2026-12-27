@@ -22,6 +22,7 @@ import base64
 import tinytuya
 from tinytuya.Contrib.RFRemoteControlDevice import RFRemoteControlDevice
 from tinytuya.Contrib.IRRemoteControlDevice import IRRemoteControlDevice
+from tinytuya.Contrib.WiFiDualMeterDevice import WiFiDualMeterDevice
 from tinytuya.core import message_helper as mh
 from tinytuya.core.exceptions import DecodeError
 from tinytuya.core.error_helper import ERR_CONNECT, ERR_JSON, ERR_PAYLOAD, ERR_TIMEOUT
@@ -606,6 +607,17 @@ class TestCloudMappingUnits(unittest.TestCase):
 
         self.assertEqual([mapping[str(i)]['values']['unit'] for i in range(len(units))],
                          ['cm', 'sec', 'pcs', '°C', '°F', '°C', '°C', '°F', 's'])
+
+
+class TestWiFiDualMeterStatusData(unittest.TestCase):
+    def test_getters_read_the_given_status_data(self):
+        d = WiFiDualMeterDevice('DEVICE_ID_HERE', 'IP_ADDRESS_HERE', LOCAL_KEY, version=3.3)
+        d.status = MagicMock(return_value={'dps': {'101': 0, '112': 0}})
+        status_data = {'dps': {'101': 1234, '112': 2301}}
+
+        self.assertEqual(d.get_power_a(status_data)['power_a_raw'], 123.4)
+        self.assertEqual(d.get_voltage(status_data)['ac_voltage_raw'], 230.1)
+        d.status.assert_not_called()
 
 
 class TestDeviceLogContext(unittest.TestCase):

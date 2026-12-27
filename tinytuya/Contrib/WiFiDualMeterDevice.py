@@ -131,85 +131,85 @@ class WiFiDualMeterDevice(Device):
                 name+'_fmt': str(val) + ' '+ unit}
 
     def get_forward_energy_total(self, status_data=None):
-        return self.get_value(dps_code=self.DPS_FORWARD_ENERGY_TOTAL)
+        return self.get_value(dps_code=self.DPS_FORWARD_ENERGY_TOTAL, status_data=status_data)
 
     def get_reverse_energy_total(self, status_data=None):
-        return self.get_value(dps_code=self.DPS_REVERSE_ENERGY_TOTAL)
+        return self.get_value(dps_code=self.DPS_REVERSE_ENERGY_TOTAL, status_data=status_data)
 
     def get_power_a(self, status_data=None):
-        return self.get_value(dps_code=self.DPS_POWER_A)
+        return self.get_value(dps_code=self.DPS_POWER_A, status_data=status_data)
 
     def get_dir_cur_a(self, status_data=None):
-        return self.get_value(dps_code=self.DPS_DIR_CUR_A)
+        return self.get_value(dps_code=self.DPS_DIR_CUR_A, status_data=status_data)
 
     def get_dir_cur_b(self, status_data=None):
-        return self.get_value(dps_code=self.DPS_DIR_CUR_B)
+        return self.get_value(dps_code=self.DPS_DIR_CUR_B, status_data=status_data)
 
     def get_power_b(self, status_data=None):
-        return self.get_value(dps_code=self.DPS_POWER_B)
+        return self.get_value(dps_code=self.DPS_POWER_B, status_data=status_data)
 
     def get_energy_forward_a(self, status_data=None):
-        return self.get_value(dps_code=self.DPS_ENERGY_FORWARD_A)
+        return self.get_value(dps_code=self.DPS_ENERGY_FORWARD_A, status_data=status_data)
 
     def get_energy_reverse_a(self, status_data=None):
-        return self.get_value(dps_code=self.DPS_ENERGY_REVERSE_A)
+        return self.get_value(dps_code=self.DPS_ENERGY_REVERSE_A, status_data=status_data)
 
     def get_energy_forward_b(self, status_data=None):
-        return self.get_value(dps_code=self.DPS_ENERGY_FORWARD_B)
+        return self.get_value(dps_code=self.DPS_ENERGY_FORWARD_B, status_data=status_data)
 
     def get_energy_reverse_b(self, status_data=None):
-        return self.get_value(dps_code=self.DPS_ENERGY_REVERSE_B)
+        return self.get_value(dps_code=self.DPS_ENERGY_REVERSE_B, status_data=status_data)
 
     def get_power_factor_a(self, status_data=None):
-        return self.get_value(dps_code=self.DPS_POWER_FACTOR_A)
+        return self.get_value(dps_code=self.DPS_POWER_FACTOR_A, status_data=status_data)
 
     def get_freq(self, status_data=None):
-        return self.get_value(dps_code=self.DPS_FREQ)
+        return self.get_value(dps_code=self.DPS_FREQ, status_data=status_data)
 
     def get_voltage(self, status_data=None):
-        return self.get_value(dps_code=self.DPS_VOLTAGE)
+        return self.get_value(dps_code=self.DPS_VOLTAGE, status_data=status_data)
 
     def get_current_a(self, status_data=None):
-        return self.get_value(dps_code=self.DPS_CURRENT_A)
+        return self.get_value(dps_code=self.DPS_CURRENT_A, status_data=status_data)
 
     def get_current_b(self, status_data=None):
-        return self.get_value(dps_code=self.DPS_CURRENT_B)
+        return self.get_value(dps_code=self.DPS_CURRENT_B, status_data=status_data)
 
     def get_total_power(self, status_data=None):
-        return self.get_value(dps_code=self.DPS_TOTAL_POWER)
+        return self.get_value(dps_code=self.DPS_TOTAL_POWER, status_data=status_data)
 
     def get_voltage_calibration(self, status_data=None):
-        return self.get_value(dps_code=self.DPS_VOLTAGE_CALIBRATION)
+        return self.get_value(dps_code=self.DPS_VOLTAGE_CALIBRATION, status_data=status_data)
 
     def get_current_calibration_a(self, status_data=None):
-        return self.get_value(dps_code=self.DPS_CURRENT_CALIBRATION_A)
+        return self.get_value(dps_code=self.DPS_CURRENT_CALIBRATION_A, status_data=status_data)
 
     def get_power_calibration_a(self, status_data=None):
-        return self.get_value(dps_code=self.DPS_POWER_CALIBRATION_A)
+        return self.get_value(dps_code=self.DPS_POWER_CALIBRATION_A, status_data=status_data)
 
     def get_energy_calibration_a(self, status_data=None):
-        return self.get_value(dps_code=self.DPS_ENERGY_CALIBRATION_A)
+        return self.get_value(dps_code=self.DPS_ENERGY_CALIBRATION_A, status_data=status_data)
 
     def get_power_factor_b(self, status_data=None):
-        return self.get_value(dps_code=self.DPS_POWER_FACTOR_B)
+        return self.get_value(dps_code=self.DPS_POWER_FACTOR_B, status_data=status_data)
 
     def get_current_calibration_b(self, status_data=None):
-        return self.get_value(dps_code=self.DPS_CURRENT_CALIBRATION_B)
+        return self.get_value(dps_code=self.DPS_CURRENT_CALIBRATION_B, status_data=status_data)
 
     def get_power_calibration_b(self, status_data=None):
-        return self.get_value(dps_code=self.DPS_POWER_CALIBRATION_B)
+        return self.get_value(dps_code=self.DPS_POWER_CALIBRATION_B, status_data=status_data)
 
     def get_energy_calibration_b(self, status_data=None):
-        return self.get_value(dps_code=self.DPS_ENERGY_CALIBRATION_B)
+        return self.get_value(dps_code=self.DPS_ENERGY_CALIBRATION_B, status_data=status_data)
 
     def get_energy_reverse_calibration_a(self, status_data=None):
-        return self.get_value(dps_code=self.DPS_ENERGY_CALIBRATION_REVERSE_A)
+        return self.get_value(dps_code=self.DPS_ENERGY_CALIBRATION_REVERSE_A, status_data=status_data)
 
     def get_energy_reverse_calibration_b(self, status_data=None):
-        return self.get_value(dps_code=self.DPS_ENERGY_CALIBRATION_REVERSE_B)
+        return self.get_value(dps_code=self.DPS_ENERGY_CALIBRATION_REVERSE_B, status_data=status_data)
 
     def get_report_rate(self, status_data=None):
-        return self.get_value(dps_code=self.DPS_REPORT_RATE)
+        return self.get_value(dps_code=self.DPS_REPORT_RATE, status_data=status_data)
 
     def print_all(self, status_data=None):
         if status_data is None:
