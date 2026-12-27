@@ -7,6 +7,7 @@
 * **IRRemoteControlDevice**: `pulses_to_head_key()` no longer gives the time of the one bit and another time the same symbol (`$`) in a type 2 head. Codes whose mark and zero space differ (Sharp, JVC, many air conditioners) came out with wrong pulse times, so the device sent a different signal. `pronto_to_head_key()` uses the same function. Via [#792](https://github.com/jasonacox/tinytuya/pull/792) by @Claniel.
 * **Cloud mapping units**: units containing an `f` or `c` are no longer rewritten as temperatures (`cm` became `°Cm`, `sec` became `se°C`). Only a bare `f`, `c`, `°f` or `°c` is converted. Via [#796](https://github.com/jasonacox/tinytuya/pull/796) by @omarmohelal.
 * **RFRemoteControlDevice**: `rf_send_key()` now sends every key of a list or tuple. Each one was stored as `key1`, so only the last was sent. Via [#795](https://github.com/jasonacox/tinytuya/pull/795) by @omarmohelal.
+* **SoriaInverterDevice**: `get_full_report()` now reports a zero reading as `0` instead of `None`, for example DC volts and amps while the panels produce nothing. `None` still means the value was not in the report. By @omarmohelal.
 
 ## v1.22.0 - Clean Socket Shutdown & Preserved Spaces
 
