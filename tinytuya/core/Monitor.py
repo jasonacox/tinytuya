@@ -300,8 +300,9 @@ class Monitor:
         fd = sock.fileno()
         state.fileno = fd
 
-        self._devices[fd] = state
-        self._id_to_state[device.id] = state
+        with self._limits_lock:
+            self._devices[fd] = state
+            self._id_to_state[device.id] = state
 
         self._sel.register(sock, selectors.EVENT_READ, data=state)
 
@@ -319,7 +320,8 @@ class Monitor:
         ``start()``).  Marshalling add/remove onto the reactor thread is a
         planned follow-up (see #713).
         """
-        state = self._id_to_state.pop(device.id, None)
+        with self._limits_lock:
+            state = self._id_to_state.pop(device.id, None)
         if state is None:
             return
         # Unregister by the stored fd rather than device.socket: the socket may
@@ -457,7 +459,16 @@ class Monitor:
             self._reconnect_queue.clear()
             self._devices_in_reconnect.clear()
         with self._register_lock:
+            queued_items = self._register_queue[:]
             self._register_queue.clear()
+        for _dev_id, queued_state, queued_sock in queued_items:
+            if queued_sock is not None:
+                try:
+                    queued_sock.close()
+                except Exception:
+                    pass
+                if queued_state.device.socket is queued_sock:
+                    queued_state.device.socket = None
 
     def poll(self, timeout=1.0):
         """
@@ -793,6 +804,7 @@ class Monitor:
                 with self._reconnect_lock:
                     self._devices_in_reconnect.discard(device_id)
                 continue
+            sock_to_close = None
             try:
                 result = device._get_socket(False)
             except Exception as exc:
@@ -801,16 +813,32 @@ class Monitor:
                 # Back to fail-fast, unless remove() or stop() handed the device back
                 # (with its own limits) during the connect.
                 with self._limits_lock:
-                    if self._id_to_state.get(device_id) is state:
+                    existing = self._id_to_state.get(device_id)
+                    current = existing is state
+                    if current:
                         device.socketRetryLimit = 0
                         device.sendRetryLimit = 0
+                    elif result is True and device.socket is not None:
+                        if existing is None or existing.device is not device:
+                            sock_to_close = device.socket
+                            device.socket = None
 
-            if result is True and device.socket is not None:
+            if sock_to_close is not None:
+                try:
+                    sock_to_close.close()
+                except Exception:
+                    pass
+                with self._reconnect_lock:
+                    self._devices_in_reconnect.discard(device_id)
+            elif current and result is True and device.socket is not None:
                 # Success — hand off to reactor for selector registration
                 with self._register_lock:
-                    self._register_queue.append(device_id)
+                    self._register_queue.append((device_id, state, device.socket))
                 self._wake()
                 log.debug('Monitor: reconnect successful for %s, queued for registration', device_id)
+            elif not current:
+                with self._reconnect_lock:
+                    self._devices_in_reconnect.discard(device_id)
             else:
                 # Failure — re-enqueue for another cycle
                 log.debug('Monitor: reconnect failed for %s: %s, will retry', device_id, result)
@@ -826,9 +854,16 @@ class Monitor:
             items = self._register_queue[:]
             self._register_queue.clear()
 
-        for device_id in items:
+        for device_id, queued_state, queued_sock in items:
             state = self._id_to_state.get(device_id)
-            if state is None:
+            if state is not queued_state:
+                if queued_sock is not None:
+                    try:
+                        queued_sock.close()
+                    except Exception:
+                        pass
+                    if queued_state.device.socket is queued_sock:
+                        queued_state.device.socket = None
                 with self._reconnect_lock:
                     self._devices_in_reconnect.discard(device_id)
                 continue

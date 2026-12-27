@@ -1246,6 +1246,101 @@ class TestMonitorReliability(unittest.TestCase):
         self.assertTrue(_accepts_nowait(lambda x, **kw: None))
         self.assertFalse(_accepts_nowait(lambda x: None))
 
+    def test_process_register_queue_closes_socket_when_removed(self):
+        mon = self._make(auto_reconnect=True)
+        dev = _FakeDevice('devR', retry_limit=5)
+        mon.add(dev)
+        state = mon._id_to_state['devR']
+        dev.heartbeat_should_fail = True
+        mon._do_heartbeat(state)
+        # Simulate reconnect opening a socket just before remove() runs.
+        dev._get_socket(False)
+        orphan_sock = dev.socket
+        with mon._register_lock:
+            mon._register_queue.append(('devR', state, orphan_sock))
+        # Detach socket reference before remove() to simulate mid-connect race.
+        dev.socket = None
+        mon.remove(dev)
+        dev.socket = orphan_sock
+        mon._process_register_queue()
+        self.assertEqual(orphan_sock.fileno(), -1)
+        self.assertIsNone(dev.socket)
+        self.assertNotIn('devR', mon._devices_in_reconnect)
+
+    def test_run_connector_closes_socket_when_removed_mid_connect(self):
+        mon = self._make(auto_reconnect=True, reconnect_backoff=0)
+        dev = _FakeDevice('devM', retry_limit=5)
+        mon.add(dev)
+        state = mon._id_to_state['devM']
+        dev.heartbeat_should_fail = True
+        mon._do_heartbeat(state)
+
+        opened = []
+        orig_get_socket = dev._get_socket
+
+        def connect_while_removing(renew):
+            mon.remove(dev)
+            ok = orig_get_socket(renew)
+            opened.append(dev.socket)
+            mon._running = False
+            mon._stop_event.set()
+            return ok
+        dev._get_socket = connect_while_removing
+        mon._running = True
+        mon._run_connector()
+
+        self.assertEqual(len(opened), 1)
+        self.assertEqual(opened[0].fileno(), -1)
+        self.assertIsNone(dev.socket)
+        self.assertEqual(mon._register_queue, [])
+        self.assertNotIn('devM', mon._devices_in_reconnect)
+
+    def test_run_connector_closes_socket_when_replaced_with_new_device(self):
+        mon = self._make(auto_reconnect=True, reconnect_backoff=0)
+        old_dev = _FakeDevice('devX', retry_limit=5)
+        new_dev = _FakeDevice('devX', retry_limit=5)
+        mon.add(old_dev)
+        state = mon._id_to_state['devX']
+        old_dev.heartbeat_should_fail = True
+        mon._do_heartbeat(state)
+
+        opened = []
+        orig_get_socket = old_dev._get_socket
+
+        def replace_while_connecting(renew):
+            mon.remove(old_dev)
+            mon.add(new_dev)
+            ok = orig_get_socket(renew)
+            opened.append(old_dev.socket)
+            mon._running = False
+            mon._stop_event.set()
+            return ok
+        old_dev._get_socket = replace_while_connecting
+        mon._running = True
+        mon._run_connector()
+
+        self.assertEqual(len(opened), 1)
+        self.assertEqual(opened[0].fileno(), -1)
+        self.assertIsNone(old_dev.socket)
+        self.assertIsNotNone(new_dev.socket)
+        self.assertNotEqual(new_dev.socket.fileno(), -1)
+
+    def test_stop_closes_queued_register_sockets(self):
+        mon = self._make(auto_reconnect=True)
+        dev = _FakeDevice('devQ2', retry_limit=5)
+        mon.add(dev)
+        state = mon._id_to_state['devQ2']
+        dev.heartbeat_should_fail = True
+        mon._do_heartbeat(state)
+        dev._get_socket(False)
+        queued_sock = dev.socket
+        with mon._register_lock:
+            mon._register_queue.append(('devQ2', state, queued_sock))
+        mon.stop()
+        self.assertEqual(queued_sock.fileno(), -1)
+        self.assertIsNone(dev.socket)
+        self.assertEqual(mon._register_queue, [])
+
 
 class _FakeScanClock:
     """Stands in for the scanner's `time` module so scans run instantly.
