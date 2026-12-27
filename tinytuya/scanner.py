@@ -128,9 +128,11 @@ log = logging.getLogger(__name__)
 def getmyIPaddr():
     # Fetch my IP address and assume /24 network
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    s.connect(("8.8.8.8", 80))
-    r = str(s.getsockname()[0])
-    s.close()
+    try:
+        s.connect(("8.8.8.8", 80))
+        r = str(s.getsockname()[0])
+    finally:
+        s.close()
     return r
 
 def getmyIP():
@@ -252,32 +254,35 @@ def send_discovery_request( iface_list=None ):
         iface = iface_list[address]
         if 'socket' not in iface:
             iface['socket'] = socket.socket(socket.AF_INET, socket.SOCK_DGRAM) # UDP
-            iface['socket'].setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
             try:
+                iface['socket'].setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
                 iface['socket'].bind( (address,0) )
             except:
                 log.debug( 'Failed to bind to address %r for discovery broadcasts, skipping interface!', address, exc_info=True )
+                iface['socket'].close()
+                del iface['socket']
                 continue
 
-        if 'payload' not in iface:
-            bcast = json.dumps( {"from":"app","ip":address} ).encode()
-            bcast_msg = tinytuya.TuyaMessage( 0, tinytuya.REQ_DEVINFO, None, bcast, 0, True, tinytuya.PREFIX_6699_VALUE, True )
-            iface['payload'] = tinytuya.pack_message( bcast_msg, hmac_key=tinytuya.udpkey )
-
-        if 'port' not in iface:
-            iface['port'] = 7000
-
-        log.debug( 'Sending discovery broadcast from %r to %r on port %r', address, iface['broadcast'], iface['port'] )
         try:
-            iface['socket'].sendto( iface['payload'], (iface['broadcast'], iface['port']) )
-            at_least_one_succeeded = True
-        except socket.error as e:
-            log.debug( f"Failed to send discovery broadcast from {address} to {iface['broadcast']}:{iface['port']}: {e}" )
-            bcast_error_messages.append( f"Failed to send discovery broadcast from {address} to {iface['broadcast']}:{iface['port']}: {e}" )
+            if 'payload' not in iface:
+                bcast = json.dumps( {"from":"app","ip":address} ).encode()
+                bcast_msg = tinytuya.TuyaMessage( 0, tinytuya.REQ_DEVINFO, None, bcast, 0, True, tinytuya.PREFIX_6699_VALUE, True )
+                iface['payload'] = tinytuya.pack_message( bcast_msg, hmac_key=tinytuya.udpkey )
 
-        if close_sockets:
-            iface['socket'].close()
-            del iface['socket']
+            if 'port' not in iface:
+                iface['port'] = 7000
+
+            log.debug( 'Sending discovery broadcast from %r to %r on port %r', address, iface['broadcast'], iface['port'] )
+            try:
+                iface['socket'].sendto( iface['payload'], (iface['broadcast'], iface['port']) )
+                at_least_one_succeeded = True
+            except socket.error as e:
+                log.debug( f"Failed to send discovery broadcast from {address} to {iface['broadcast']}:{iface['port']}: {e}" )
+                bcast_error_messages.append( f"Failed to send discovery broadcast from {address} to {iface['broadcast']}:{iface['port']}: {e}" )
+        finally:
+            if close_sockets and 'socket' in iface:
+                iface['socket'].close()
+                del iface['socket']
 
     if not at_least_one_succeeded:
         if log.level != logging.DEBUG:
@@ -1317,6 +1322,39 @@ def _print_device_info( result, note, term, extra_message=None, verbose=True ):
         print( extra_message )
 
 
+def _bind_udp_broadcast_socket(port):
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        try:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+        except AttributeError:
+            # SO_REUSEPORT not available
+            pass
+        sock.bind(("", port))
+    except Exception:
+        sock.close()
+        raise
+    return sock
+
+
+def _close_scan_sockets(client, clients, clientapp, read_socks, write_socks, client_ip_broadcast_list):
+    for sock in read_socks:
+        sock.close()
+    read_socks.clear()
+    for sock in write_socks:
+        sock.close()
+    write_socks.clear()
+    for sock in (client, clients, clientapp):
+        if sock:
+            sock.close()
+    for address in client_ip_broadcast_list:
+        iface = client_ip_broadcast_list[address]
+        if 'socket' in iface:
+            iface['socket'].close()
+            del iface['socket']
+
+
 # Scan function
 def devices(verbose=False, scantime=None, color=True, poll=True, forcescan=False, byID=False, show_timer=None, 
             discover=True, wantips=None, wantids=None, snapshot=None, assume_yes=False, tuyadevices=None,
@@ -1385,43 +1423,36 @@ def devices(verbose=False, scantime=None, color=True, poll=True, forcescan=False
         else:
             raise RuntimeError('Force-scan requires keys in %s but no keys were found.' % DEVICEFILE)
 
-    if discover:
-        # Enable UDP listening broadcasting mode on UDP port 6666 - 3.1 Devices
-        client = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
-        client.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-        try:
-            client.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
-        except AttributeError:
-            # SO_REUSEPORT not available
-            pass
-        client.bind(("", UDPPORT))
-        #client.settimeout(TIMEOUT)
+    client = clients = clientapp = None
+    read_socks = []
+    write_socks = []
+    client_ip_broadcast_list = {}
+    try:
+        if discover:
+            # Enable UDP listening broadcasting mode on UDP port 6666 - 3.1 Devices
+            client = _bind_udp_broadcast_socket(UDPPORT)
+            # Enable UDP listening broadcasting mode on encrypted UDP port 6667 - 3.3 Devices
+            clients = _bind_udp_broadcast_socket(UDPPORTS)
+            # Enable UDP listening broadcasting mode on encrypted UDP port 7000 - App
+            clientapp = _bind_udp_broadcast_socket(UDPPORTAPP)
+        else:
+            # no broadcast and no force scan???
+            #if not forcescan:
+            scantime = 0.1
+        return _devices_scan(
+            verbose, scantime, color, poll, forcescan, byID, show_timer,
+            discover, wantips, wantids, snapshot, assume_yes, tuyadevices,
+            maxdevices, poll_configured, term, havekeys, tuyaLookup,
+            client, clients, clientapp, read_socks, write_socks, client_ip_broadcast_list,
+        )
+    finally:
+        _close_scan_sockets(client, clients, clientapp, read_socks, write_socks, client_ip_broadcast_list)
 
-        # Enable UDP listening broadcasting mode on encrypted UDP port 6667 - 3.3 Devices
-        clients = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
-        clients.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-        try:
-            clients.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
-        except AttributeError:
-            # SO_REUSEPORT not available
-            pass
-        clients.bind(("", UDPPORTS))
-        #clients.settimeout(TIMEOUT)
 
-        # Enable UDP listening broadcasting mode on encrypted UDP port 7000 - App
-        clientapp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
-        clientapp.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-        try:
-            clientapp.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
-        except AttributeError:
-            # SO_REUSEPORT not available
-            pass
-        clientapp.bind(("", UDPPORTAPP))
-    else:
-        client = clients = clientapp = None
-        # no broadcast and no force scan???
-        #if not forcescan:
-        scantime = 0.1
+def _devices_scan(verbose, scantime, color, poll, forcescan, byID, show_timer,
+                  discover, wantips, wantids, snapshot, assume_yes, tuyadevices,
+                  maxdevices, poll_configured, term, havekeys, tuyaLookup,
+                  client, clients, clientapp, read_socks, write_socks, client_ip_broadcast_list):
 
     if scantime is None:
         scantime = tinytuya.SCANTIME
@@ -1450,8 +1481,6 @@ def devices(verbose=False, scantime=None, color=True, poll=True, forcescan=False
     broadcast_messages = {}
     broadcasted_apps = {}
     devicelist = []
-    read_socks = []
-    write_socks = []
     spinnerx = 0
     spinner = "|/-\\|"
     connect_this_round = []
@@ -1472,7 +1501,6 @@ def devices(verbose=False, scantime=None, color=True, poll=True, forcescan=False
     current_ip = None
     need_sleep = 0.1
     user_break_count = 0
-    client_ip_broadcast_list = {}
     client_ip_broadcast_timer = 0
     options = {
         'connect_timeout': connect_timeout,
@@ -1888,21 +1916,7 @@ def devices(verbose=False, scantime=None, color=True, poll=True, forcescan=False
             client_ip_broadcast_timer = time.time() + BROADCASTTIME
             send_discovery_request( client_ip_broadcast_list )
 
-    for sock in read_socks:
-        sock.close()
-    for sock in write_socks:
-        sock.close()
-
-    if client:
-        client.close()
-        clients.close()
-        clientapp.close()
-
-    for address in client_ip_broadcast_list:
-        iface = client_ip_broadcast_list[address]
-        if 'socket' in iface:
-            iface['socket'].close()
-            del iface['socket']
+    _close_scan_sockets(client, clients, clientapp, read_socks, write_socks, client_ip_broadcast_list)
 
     # Configured-IP results join the broadcast results now that late broadcasts are settled
     configured.merge( broadcasted_devices, maxdevices, wantids )
