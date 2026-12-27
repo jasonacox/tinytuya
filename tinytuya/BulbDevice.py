@@ -760,7 +760,7 @@ class BulbDevice(Device):
     def white_percentage(self, state=None, nowait=False):
         if not state:
             state = self.state(nowait=nowait)
-        return (self.brightness_percentage(state=state, nowait=nowait), self.colourtemp_percentage(state=state, nowait=nowait))
+        return (self.get_brightness_percentage(state=state, nowait=nowait), self.get_colourtemp_percentage(state=state, nowait=nowait))
 
     #def white(self, state=None, nowait=False):
     #    pass

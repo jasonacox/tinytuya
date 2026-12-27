@@ -377,6 +377,15 @@ class TestXenonDevice(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             d.set_colourtemp_percentage(50, nowait=True)
 
+    def test_white_percentage_returns_brightness_and_colourtemp_percentages(self):
+        d = build_mock_bulb('B')
+        state = {'is_on': True, 'mode': 'white', 'brightness': 500, 'colourtemp': 250}
+        self.assertEqual(d.white_percentage(state=state), (50.0, 25.0))
+
+        d.status = MagicMock(return_value={'dps': {'20': True, '21': 'white', '22': 500, '23': 250}})
+        self.assertEqual(d.white_percentage(), (50.0, 25.0))
+        d.status.assert_called_once_with()
+
 
 def build_mock_rf():
     d = RFRemoteControlDevice('DEVICE_ID_HERE', 'IP_ADDRESS_HERE', LOCAL_KEY, control_type=1)
