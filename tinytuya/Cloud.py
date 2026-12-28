@@ -129,6 +129,8 @@ class Cloud(object):
         # Set hostname based on apiRegion
         if apiRegion is None:
             apiRegion = self.apiRegion
+        if apiRegion is None:
+            return
         self.apiRegion = apiRegion.lower()
         self.urlhost = "openapi.tuyacn.com"          # China Data Center
         if self.apiRegion == "us" or self.apiRegion == "az":
@@ -384,6 +386,9 @@ class Cloud(object):
             else:
                 log.debug( 'Cloud response: %r', result )
 
+            if not isinstance(result, dict):
+                break
+
             # format it the same as before, basically just moves result->devices into result
             for i in result:
                 if i == 'result':
@@ -454,6 +459,8 @@ class Cloud(object):
                 # Use UID to get list of all Devices for User
                 uri = 'users/%s/devices' % uid
                 json_run = self._tuyaplatform(uri)
+                if not json_run or not isinstance(json_run, dict):
+                    continue
                 # merge the dicts
                 for k in json_run:
                     if (k not in json_data) or (k != 'result'):
@@ -554,7 +561,7 @@ class Cloud(object):
             uri = 'devices/factory-infos?device_ids=%s' % (",".join(devices[:50]))
             result = self._tuyaplatform(uri)
             log.debug( json.dumps( result, indent=2 ) )
-            if 'result' in result:
+            if isinstance(result, dict) and 'result' in result and result['result']:
                 for dev in result['result']:
                     if 'id' in dev:
                         dev_id = dev['id']

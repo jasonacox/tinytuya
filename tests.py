@@ -4395,6 +4395,33 @@ class TestCloud(unittest.TestCase):
         self.assertEqual(result['Err'], str(tinytuya.ERR_CLOUD))
         self.assertIn('permission deny', result['Payload'])
 
+    def test_setregion_none(self):
+        c = self.start(TOKEN_REPLY)
+        c.apiRegion = None
+        c.setregion(None)
+        self.assertIsNone(c.apiRegion)
+        c2 = tinytuya.Cloud(apiKey=API_KEY, apiSecret=API_SECRET, initial_token='TOKEN1')
+        self.assertIsNone(c2.apiRegion)
+
+    def test_get_hw_addresses_none_response(self):
+        c = self.start(TOKEN_REPLY, TOKEN_INVALID, {'success': False, 'msg': 'sign invalid'})
+        maclist = {}
+        c._get_hw_addresses(maclist, ['dev1'])
+        self.assertEqual(maclist, {})
+
+    def test_get_all_devices_none_response(self):
+        c = self.start(TOKEN_REPLY, TOKEN_INVALID, {'success': False, 'msg': 'sign invalid'})
+        self.assertEqual(c._get_all_devices(), {'result': [], 'fetches': 1, 'total': 0})
+
+    def test_getdevices_none_response(self):
+        c = self.start(TOKEN_REPLY, {'success': True, 'result': {'uid': 'u1'}},
+                       TOKEN_INVALID, {'success': False, 'msg': 'sign invalid'}, apiDeviceID='dev1')
+        result = c.getdevices()
+        self.assertEqual(result['Err'], str(tinytuya.ERR_CLOUD))
+        c2 = self.start(TOKEN_REPLY, {'success': True, 'result': {'uid': 'u1'}},
+                        TOKEN_INVALID, {'success': False, 'msg': 'sign invalid'}, apiDeviceID='dev1')
+        self.assertEqual(c2.getdevices(verbose=True), {})
+
     def test_getdevicelog_follows_pages(self):
         c = self.start(
             TOKEN_REPLY,
