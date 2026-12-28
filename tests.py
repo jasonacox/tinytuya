@@ -24,6 +24,7 @@ from tinytuya.Contrib.ThermostatDevice import ThermostatDevice
 from tinytuya.Contrib.SoriaInverterDevice import SoriaInverterDevice
 from tinytuya.Contrib.RFRemoteControlDevice import RFRemoteControlDevice
 from tinytuya.Contrib.IRRemoteControlDevice import IRRemoteControlDevice
+from tinytuya.Contrib.AtorchTemperatureControllerDevice import AtorchTemperatureControllerDevice
 from tinytuya.Contrib.WiFiDualMeterDevice import WiFiDualMeterDevice
 from tinytuya.core import message_helper as mh
 from tinytuya.core.exceptions import DecodeError
@@ -707,6 +708,92 @@ class TestWiFiDualMeterStatusData(unittest.TestCase):
         d.status.assert_called_once_with()
         printed = {next(iter(c.args[0])) for c in out.call_args_list}
         self.assertEqual(printed, {v['name'] + '_raw' for v in d.dps_data.values()})
+
+
+class TestAtorchTemperatureControllerStatusData(unittest.TestCase):
+    SAMPLE_DPS = {
+        'dps': {
+            '101': 'socket',
+            '102': 235,
+            '103': True,
+            '108': 150,
+            '109': 3450,
+            '110': 23010,
+            '111': 42,
+            '118': 'C',
+        }
+    }
+
+    def _device(self, status_return=None):
+        d = AtorchTemperatureControllerDevice('DEVICE_ID_HERE', 'IP_ADDRESS_HERE', LOCAL_KEY, version=3.3)
+        d.status = MagicMock(return_value=status_return if status_return is not None else self.SAMPLE_DPS)
+        return d
+
+    def test_get_temp_with_status_data_does_not_call_status(self):
+        d = self._device()
+        res = d.get_temp(self.SAMPLE_DPS)
+        self.assertEqual(res, {'cur_temp_raw': 23.5, 'cur_temp_fmt': '23.5 C'})
+        d.status.assert_not_called()
+
+    def test_get_temp_without_status_data_calls_status_once(self):
+        d = self._device()
+        res = d.get_temp()
+        self.assertEqual(res, {'cur_temp_raw': 23.5, 'cur_temp_fmt': '23.5 C'})
+        d.status.assert_called_once_with()
+
+    def test_get_state_with_status_data_does_not_call_status(self):
+        d = self._device()
+        res = d.get_state(self.SAMPLE_DPS)
+        self.assertEqual(res, {'mode': 'socket', 'status': 'on'})
+        d.status.assert_not_called()
+
+    def test_get_state_without_status_data_calls_status_once(self):
+        d = self._device()
+        res = d.get_state()
+        self.assertEqual(res, {'mode': 'socket', 'status': 'on'})
+        d.status.assert_called_once_with()
+
+    def test_get_energy_consumption_with_status_data_does_not_call_status(self):
+        d = self._device()
+        res = d.get_energy_consumption(self.SAMPLE_DPS)
+        self.assertEqual(res, {
+            'current_raw': 150, 'current_fmt': '150 mA',
+            'power_raw': 34.5, 'power_fmt': '34.5 W',
+            'voltage_raw': 230.1, 'voltage_fmt': '230.1 V',
+        })
+        d.status.assert_not_called()
+
+    def test_get_energy_consumption_without_status_data_calls_status_once(self):
+        d = self._device()
+        res = d.get_energy_consumption()
+        self.assertEqual(res, {
+            'current_raw': 150, 'current_fmt': '150 mA',
+            'power_raw': 34.5, 'power_fmt': '34.5 W',
+            'voltage_raw': 230.1, 'voltage_fmt': '230.1 V',
+        })
+        d.status.assert_called_once_with()
+
+    def test_individual_getters_with_status_data_do_not_call_status(self):
+        d = self._device()
+        self.assertEqual(d.get_current(self.SAMPLE_DPS), {'current_raw': 150, 'current_fmt': '150 mA'})
+        self.assertEqual(d.get_power(self.SAMPLE_DPS), {'power_raw': 34.5, 'power_fmt': '34.5 W'})
+        self.assertEqual(d.get_total_power(self.SAMPLE_DPS), {'total_power_raw': 42, 'total_power_fmt': '42 W'})
+        self.assertEqual(d.get_voltage(self.SAMPLE_DPS), {'voltage_raw': 230.1, 'voltage_fmt': '230.1 V'})
+        self.assertEqual(d.get_temp_unit(self.SAMPLE_DPS), 'C')
+        d.status.assert_not_called()
+
+    def test_getters_return_none_on_missing_dps_without_extra_status_calls(self):
+        getters = (
+            'get_energy_consumption', 'get_current', 'get_power', 'get_total_power',
+            'get_voltage', 'get_temp_unit', 'get_temp', 'get_state',
+        )
+        for bad_reply in (None, {'Error': 'Network Error', 'Err': '901', 'Payload': None}):
+            d = self._device()
+            d.status = MagicMock(return_value=bad_reply)
+            for name in getters:
+                d.status.reset_mock()
+                self.assertIsNone(getattr(d, name)())
+                d.status.assert_called_once_with()
 
 
 class TestDeviceLogContext(unittest.TestCase):

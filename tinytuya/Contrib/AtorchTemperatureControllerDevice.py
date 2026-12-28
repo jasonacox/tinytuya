@@ -72,68 +72,88 @@ class AtorchTemperatureControllerDevice(Device):
     # DPS_TEMP_CALIBRATION = 117
     # DPS_CURRENT_COST = 125
 
-    def get_energy_consumption(self):
-        data = self.status()
+    def _get_dps(self, status_data=None):
+        if status_data is None:
+            status_data = self.status()
+        if not status_data or 'dps' not in status_data:
+            return None
+        return status_data['dps']
+
+    def get_energy_consumption(self, status_data=None):
+        dps = self._get_dps(status_data)
+        if dps is None:
+            return None
+        data = {'dps': dps}
         return {**self.get_current(data), **self.get_power(data), **self.get_voltage(data)}
 
     def get_current(self, status_data=None):
-        if status_data is None:
-            status_data = self.status()
+        dps = self._get_dps(status_data)
+        if dps is None:
+            return None
 
-        current = status_data['dps'][self.DPS_CURRENT]
+        current = dps[self.DPS_CURRENT]
 
         return {'current_raw': current,
                 'current_fmt': str(current) + ' mA', }
 
     def get_power(self, status_data=None):
-        if status_data is None:
-            status_data = self.status()
+        dps = self._get_dps(status_data)
+        if dps is None:
+            return None
 
-        power = status_data['dps'][self.DPS_POWER] / 100
+        power = dps[self.DPS_POWER] / 100
 
         return {'power_raw': power,
                 'power_fmt': str(power) + ' W', }
 
     def get_total_power(self, status_data=None):
-        if status_data is None:
-            status_data = self.status()
+        dps = self._get_dps(status_data)
+        if dps is None:
+            return None
 
-        power = status_data['dps'][self.DPS_TOTAL_POWER]
+        power = dps[self.DPS_TOTAL_POWER]
 
         return {'total_power_raw': power,
                 'total_power_fmt': str(power) + ' W', }
 
     def get_voltage(self, status_data=None):
-        if status_data is None:
-            status_data = self.status()
+        dps = self._get_dps(status_data)
+        if dps is None:
+            return None
 
-        voltage = status_data['dps'][self.DPS_VOLTAGE] / 100
+        voltage = dps[self.DPS_VOLTAGE] / 100
 
         return {'voltage_raw': voltage,
                 'voltage_fmt': str(voltage) + ' V'}
 
     def get_temp_unit(self, status_data=None):
-        if status_data is None:
-            status_data = self.status()
+        dps = self._get_dps(status_data)
+        if dps is None:
+            return None
 
-        unit = status_data['dps'][self.DPS_TEMP_UNIT]
+        unit = dps[self.DPS_TEMP_UNIT]
         return unit
 
     def get_temp(self, status_data=None):
-        if status_data is None:
-            status_data = self.status()
+        dps = self._get_dps(status_data)
+        if dps is None:
+            return None
 
-        temp = status_data['dps'][self.DPS_CUR_TEMP] / 10
+        temp = dps[self.DPS_CUR_TEMP] / 10
 
         return {'cur_temp_raw': temp,
-                'cur_temp_fmt': f"{str(temp)} {self.get_temp_unit()}"}
+                'cur_temp_fmt': f"{str(temp)} {self.get_temp_unit({'dps': dps})}"}
 
-    def get_state(self):
-        cur_mode = self.status()['dps'][self.DPS_MODE]
+    def get_state(self, status_data=None):
+        dps = self._get_dps(status_data)
+        if dps is None:
+            return None
+
+        cur_mode = dps[self.DPS_MODE]
         if cur_mode == 'socket':
             return {
                     'mode': cur_mode,
-                    'status': "on" if self.status()['dps'][self.DPS_SWITCH_STATE] else "off"
+                    'status': "on" if dps[self.DPS_SWITCH_STATE] else "off"
             }
         else:
             return {'mode': cur_mode}
