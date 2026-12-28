@@ -1440,10 +1440,13 @@ def devices(verbose=False, scantime=None, color=True, poll=True, forcescan=False
             #if not forcescan:
             scantime = 0.1
         return _devices_scan(
-            verbose, scantime, color, poll, forcescan, byID, show_timer,
-            discover, wantips, wantids, snapshot, assume_yes, tuyadevices,
-            maxdevices, poll_configured, term, havekeys, tuyaLookup,
-            client, clients, clientapp, read_socks, write_socks, client_ip_broadcast_list,
+            verbose=verbose, scantime=scantime, color=color, poll=poll, forcescan=forcescan,
+            byID=byID, show_timer=show_timer, discover=discover, wantips=wantips, wantids=wantids,
+            snapshot=snapshot, assume_yes=assume_yes, tuyadevices=tuyadevices,
+            maxdevices=maxdevices, poll_configured=poll_configured, term=term, havekeys=havekeys,
+            tuyaLookup=tuyaLookup, client=client, clients=clients, clientapp=clientapp,
+            read_socks=read_socks, write_socks=write_socks,
+            client_ip_broadcast_list=client_ip_broadcast_list,
         )
     finally:
         _close_scan_sockets(client, clients, clientapp, read_socks, write_socks, client_ip_broadcast_list)
