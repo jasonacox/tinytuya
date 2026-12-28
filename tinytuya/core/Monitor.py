@@ -758,6 +758,16 @@ class Monitor:
 
     # ── Auto-reconnect connector thread ─────────────────────────
 
+    def _drop_reconnect(self, device_id):
+        """End an attempt for a device that was removed. A device added since under the
+        same id may have disconnected meanwhile: queue that one."""
+        with self._reconnect_lock:
+            state = self._id_to_state.get(device_id)
+            if state is not None and state.fileno is None:
+                self._reconnect_queue.append(device_id)
+            else:
+                self._devices_in_reconnect.discard(device_id)
+
     def _run_connector(self):
         """Background thread that handles blocking reconnects."""
         while self._running:
@@ -773,11 +783,11 @@ class Monitor:
                     break
                 continue
 
+            # Snapshot under GIL; authoritative ownership is checked under _limits_lock below.
             state = self._id_to_state.get(device_id)
             if state is None:
-                # Device was removed entirely
-                with self._reconnect_lock:
-                    self._devices_in_reconnect.discard(device_id)
+                # Device was removed entirely (or replaced and disconnected meanwhile)
+                self._drop_reconnect(device_id)
                 continue
 
             device = state.device
@@ -801,8 +811,7 @@ class Monitor:
                     device.sendRetryLimit = state.saved_send_retry_limit
             if not current:
                 # removed, or removed and added again, during the backoff: drop this attempt
-                with self._reconnect_lock:
-                    self._devices_in_reconnect.discard(device_id)
+                self._drop_reconnect(device_id)
                 continue
             sock_to_close = None
             try:
@@ -819,17 +828,24 @@ class Monitor:
                         device.socketRetryLimit = 0
                         device.sendRetryLimit = 0
                     elif result is True and device.socket is not None:
-                        if existing is None or existing.device is not device:
+                        if existing is None or existing.device is not device or existing.fileno is None:
                             sock_to_close = device.socket
                             device.socket = None
+                        else:
+                            try:
+                                cur_fd = device.socket.fileno()
+                            except Exception:
+                                cur_fd = None
+                            if cur_fd != existing.fileno:
+                                sock_to_close = device.socket
+                                device.socket = None
 
             if sock_to_close is not None:
                 try:
                     sock_to_close.close()
                 except Exception:
                     pass
-                with self._reconnect_lock:
-                    self._devices_in_reconnect.discard(device_id)
+                self._drop_reconnect(device_id)
             elif current and result is True and device.socket is not None:
                 # Success — hand off to reactor for selector registration
                 with self._register_lock:
@@ -837,13 +853,14 @@ class Monitor:
                 self._wake()
                 log.debug('Monitor: reconnect successful for %s, queued for registration', device_id)
             elif not current:
-                with self._reconnect_lock:
-                    self._devices_in_reconnect.discard(device_id)
+                self._drop_reconnect(device_id)
             else:
-                # Failure — re-enqueue for another cycle
+                # Failure — re-enqueue only if the same state is still registered, or
+                # if a replacement under the same ID already disconnected (fileno is None).
                 log.debug('Monitor: reconnect failed for %s: %s, will retry', device_id, result)
                 with self._reconnect_lock:
-                    if device_id in self._id_to_state:  # still registered?
+                    cur = self._id_to_state.get(device_id)
+                    if cur is state or (cur is not None and cur.fileno is None):
                         self._reconnect_queue.append(device_id)
                     else:
                         self._devices_in_reconnect.discard(device_id)
@@ -864,8 +881,7 @@ class Monitor:
                         pass
                     if queued_state.device.socket is queued_sock:
                         queued_state.device.socket = None
-                with self._reconnect_lock:
-                    self._devices_in_reconnect.discard(device_id)
+                self._drop_reconnect(device_id)
                 continue
 
             device = state.device

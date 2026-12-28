@@ -1361,6 +1361,199 @@ class TestMonitorReliability(unittest.TestCase):
         self.assertIsNone(dev.socket)
         self.assertEqual(mon._register_queue, [])
 
+    def test_run_connector_requeues_replacement_disconnected_while_old_connect_succeeds(self):
+        mon = self._make(auto_reconnect=True, reconnect_backoff=0)
+        old_dev = _FakeDevice('devR1', retry_limit=5)
+        new_dev = _FakeDevice('devR1', retry_limit=5)
+        mon.add(old_dev)
+        old_state = mon._id_to_state['devR1']
+        old_dev.heartbeat_should_fail = True
+        mon._do_heartbeat(old_state)
+
+        orig_get_socket = old_dev._get_socket
+
+        def replace_and_disconnect(renew):
+            mon.remove(old_dev)
+            mon.add(new_dev)
+            new_state = mon._id_to_state['devR1']
+            new_dev.heartbeat_should_fail = True
+            mon._do_heartbeat(new_state)
+            ok = orig_get_socket(renew)
+            mon._running = False
+            mon._stop_event.set()
+            return ok
+        old_dev._get_socket = replace_and_disconnect
+        mon._running = True
+        mon._run_connector()
+
+        self.assertIsNone(old_dev.socket)
+        self.assertIn('devR1', mon._reconnect_queue)
+        self.assertIn('devR1', mon._devices_in_reconnect)
+
+    def test_run_connector_requeues_replacement_disconnected_while_old_connect_fails(self):
+        mon = self._make(auto_reconnect=True, reconnect_backoff=0)
+        old_dev = _FakeDevice('devR2', retry_limit=5)
+        new_dev = _FakeDevice('devR2', retry_limit=5)
+        mon.add(old_dev)
+        old_state = mon._id_to_state['devR2']
+        old_dev.heartbeat_should_fail = True
+        mon._do_heartbeat(old_state)
+
+        def replace_disconnect_and_fail(renew):
+            mon.remove(old_dev)
+            mon.add(new_dev)
+            new_state = mon._id_to_state['devR2']
+            new_dev.heartbeat_should_fail = True
+            mon._do_heartbeat(new_state)
+            mon._running = False
+            mon._stop_event.set()
+            return 'connect failed'
+        old_dev._get_socket = replace_disconnect_and_fail
+        mon._running = True
+        mon._run_connector()
+
+        self.assertIn('devR2', mon._reconnect_queue)
+        self.assertIn('devR2', mon._devices_in_reconnect)
+
+    def test_run_connector_requeues_replacement_disconnected_during_backoff(self):
+        mon = self._make(auto_reconnect=True, reconnect_backoff=0.05)
+        old_dev = _FakeDevice('devR3', retry_limit=5)
+        new_dev = _FakeDevice('devR3', retry_limit=5)
+        mon.add(old_dev)
+        old_state = mon._id_to_state['devR3']
+        old_dev.heartbeat_should_fail = True
+        mon._do_heartbeat(old_state)
+
+        orig_wait = mon._stop_event.wait
+        timeouts = []
+
+        def wait_and_replace(timeout=None):
+            timeouts.append(timeout)
+            if len(timeouts) == 1:
+                res = orig_wait(0)
+                mon.remove(old_dev)
+                mon.add(new_dev)
+                new_state = mon._id_to_state['devR3']
+                new_dev.heartbeat_should_fail = True
+                mon._do_heartbeat(new_state)
+                return res
+            mon._running = False
+            mon._stop_event.set()
+            return True
+        mon._stop_event.wait = wait_and_replace
+        mon._running = True
+        mon._run_connector()
+
+        self.assertEqual(timeouts, [0.05, 0.05])
+        self.assertIn('devR3', mon._devices_in_reconnect)
+
+    def test_process_register_queue_requeues_replacement_disconnected(self):
+        mon = self._make(auto_reconnect=True)
+        old_dev = _FakeDevice('devR4', retry_limit=5)
+        new_dev = _FakeDevice('devR4', retry_limit=5)
+        mon.add(old_dev)
+        old_state = mon._id_to_state['devR4']
+        old_dev.heartbeat_should_fail = True
+        mon._do_heartbeat(old_state)
+        old_dev._get_socket(False)
+        orphan_sock = old_dev.socket
+        with mon._register_lock:
+            mon._register_queue.append(('devR4', old_state, orphan_sock))
+        old_dev.socket = None
+        mon.remove(old_dev)
+        old_dev.socket = orphan_sock
+        mon.add(new_dev)
+        new_state = mon._id_to_state['devR4']
+        new_dev.heartbeat_should_fail = True
+        mon._do_heartbeat(new_state)
+
+        mon._process_register_queue()
+        self.assertEqual(orphan_sock.fileno(), -1)
+        self.assertIsNone(old_dev.socket)
+        self.assertIn('devR4', mon._reconnect_queue)
+        self.assertIn('devR4', mon._devices_in_reconnect)
+
+    def test_run_connector_closes_stale_socket_when_same_device_readded_mid_connect(self):
+        mon = self._make(auto_reconnect=True, reconnect_backoff=0)
+        dev = _FakeDevice('devSame', retry_limit=5)
+        mon.add(dev)
+        old_state = mon._id_to_state['devSame']
+        dev.heartbeat_should_fail = True
+        mon._do_heartbeat(old_state)
+
+        sockets_created = []
+        orig_get_socket = dev._get_socket
+        in_stale_connect = [True]
+
+        def readd_same_object_mid_connect(renew):
+            if in_stale_connect[0]:
+                in_stale_connect[0] = False
+                # Simulate remove(dev); add(dev) completing while stale _get_socket is in flight.
+                mon.remove(dev)
+                mon.add(dev)
+                live_sock = dev.socket
+                sockets_created.append(('live', live_sock))
+                # Now stale connect finishes and overwrites dev.socket with a new socket.
+                ok = orig_get_socket(renew)
+                sockets_created.append(('stale', dev.socket))
+                mon._running = False
+                mon._stop_event.set()
+                return ok
+            return orig_get_socket(renew)
+        dev._get_socket = readd_same_object_mid_connect
+        mon._running = True
+        mon._run_connector()
+
+        self.assertEqual(len(sockets_created), 2)
+        live_sock = sockets_created[0][1]
+        stale_sock = sockets_created[1][1]
+        self.assertNotEqual(live_sock.fileno(), -1)
+        self.assertEqual(stale_sock.fileno(), -1)
+        self.assertIsNone(dev.socket)
+        self.assertNotIn('devSame', mon._devices_in_reconnect)
+        live_sock.close()
+
+    def test_run_connector_does_not_requeue_live_replacement_on_failure(self):
+        mon = self._make(auto_reconnect=True, reconnect_backoff=0)
+        old_dev = _FakeDevice('devR5', retry_limit=5)
+        new_dev = _FakeDevice('devR5', retry_limit=5)
+        mon.add(old_dev)
+        old_state = mon._id_to_state['devR5']
+        old_dev.heartbeat_should_fail = True
+        mon._do_heartbeat(old_state)
+
+        def fail_then_replace(renew):
+            mon._running = False
+            mon._stop_event.set()
+            return 'connect failed'
+        old_dev._get_socket = fail_then_replace
+
+        orig_limits_lock = mon._limits_lock
+
+        class _ReplaceAfterUnlock:
+            def __init__(self, lock):
+                self._lock = lock
+                self._calls = 0
+
+            def __enter__(self):
+                self._calls += 1
+                return self._lock.__enter__()
+
+            def __exit__(self, *args):
+                res = self._lock.__exit__(*args)
+                if self._calls == 2:
+                    mon.remove(old_dev)
+                    mon.add(new_dev)
+                return res
+
+        mon._limits_lock = _ReplaceAfterUnlock(orig_limits_lock)
+        mon._running = True
+        mon._run_connector()
+
+        self.assertNotIn('devR5', mon._reconnect_queue)
+        self.assertNotIn('devR5', mon._devices_in_reconnect)
+        new_dev.socket.close()
+
 
 class _FakeScanClock:
     """Stands in for the scanner's `time` module so scans run instantly.
