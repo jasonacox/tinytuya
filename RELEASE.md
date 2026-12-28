@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Bug fixes
+* **WiFiDualMeterDevice**: the `get_*()` methods now read the `status_data` passed to them instead of querying the device again. `print_all()` no longer sends an extra status query for every value it prints, and also prints the current calibration of channel B. Via [#802](https://github.com/jasonacox/tinytuya/pull/802) by @omarmohelal.
 * **XenonDevice**: `_send_receive()` now closes a dead socket when `_recv_all()` raises `ConnectionClosedError` (e.g., when a device closes an idle persistent connection) instead of looping on the closed socket, while keeping the existing `DecodeError` retry path for corrupt frames. Via [#797](https://github.com/jasonacox/tinytuya/pull/797) by @mkranjcic.
 * **BulbDevice**: `set_scene()` no longer raises `KeyError` on Type A bulbs, where the scene number is part of the mode DP. Via [#794](https://github.com/jasonacox/tinytuya/pull/794) by @omarmohelal.
 * **BulbDevice**: `white_percentage()` no longer raises `AttributeError`. It and the `get_*_percentage()` methods return `None` for a value the bulb does not report, such as colour temperature, instead of raising `TypeError`. Via [#800](https://github.com/jasonacox/tinytuya/pull/800) by @mkranjcic.
