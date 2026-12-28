@@ -3,11 +3,13 @@
 ## Unreleased
 
 ### Bug fixes
+* **XenonDevice**: `_send_receive()` now closes a dead socket when `_recv_all()` raises `ConnectionClosedError` (e.g., when a device closes an idle persistent connection) instead of looping on the closed socket, while keeping the existing `DecodeError` retry path for corrupt frames. Via [#797](https://github.com/jasonacox/tinytuya/pull/797) by @mkranjcic.
 * **BulbDevice**: `set_scene()` no longer raises `KeyError` on Type A bulbs, where the scene number is part of the mode DP. Via [#794](https://github.com/jasonacox/tinytuya/pull/794) by @omarmohelal.
 * **IRRemoteControlDevice**: `pulses_to_head_key()` no longer gives the time of the one bit and another time the same symbol (`$`) in a type 2 head. Codes whose mark and zero space differ (Sharp, JVC, many air conditioners) came out with wrong pulse times, so the device sent a different signal. `pronto_to_head_key()` uses the same function. Via [#792](https://github.com/jasonacox/tinytuya/pull/792) by @Claniel.
 * **Cloud mapping units**: units containing an `f` or `c` are no longer rewritten as temperatures (`cm` became `°Cm`, `sec` became `se°C`). Only a bare `f`, `c`, `°f` or `°c` is converted. Via [#796](https://github.com/jasonacox/tinytuya/pull/796) by @omarmohelal.
 * **RFRemoteControlDevice**: `rf_send_key()` now sends every key of a list or tuple. Each one was stored as `key1`, so only the last was sent. Via [#795](https://github.com/jasonacox/tinytuya/pull/795) by @omarmohelal.
 * **Persistent connections**: the first command after a device closed an idle connection is no longer lost. With `nowait=True` it returned as if sent, and when the device had pushed a last status before closing, that old status came back as the reply. A closed connection is now replaced before sending, and anything unread on it is dropped. On Windows and macOS a close behind an unread status is still not noticed. For [#559](https://github.com/jasonacox/tinytuya/issues/559) (analysis by @csch10).
+* **SoriaInverterDevice**: `get_full_report()` now reports a zero reading as `0` instead of `None`, for example DC volts and amps while the panels produce nothing. `None` still means the value was not in the report. Via [#803](https://github.com/jasonacox/tinytuya/pull/803) by @omarmohelal.
 
 ## v1.22.0 - Clean Socket Shutdown & Preserved Spaces
 

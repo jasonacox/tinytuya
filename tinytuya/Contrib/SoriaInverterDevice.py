@@ -207,21 +207,21 @@ class SoriaInverterDevice(Device):
 
         return {
             # DC circuit (panel / battery)
-            'V1_volts':    round(t(TAG_V1_VOLTS)   / 10,  1) if t(TAG_V1_VOLTS)   else None,
-            'A1_amperes':  round(t(TAG_A1_AMPERES)  / 100, 2) if t(TAG_A1_AMPERES) else None,
+            'V1_volts':    round(t(TAG_V1_VOLTS)   / 10,  1) if t(TAG_V1_VOLTS) is not None else None,
+            'A1_amperes':  round(t(TAG_A1_AMPERES)  / 100, 2) if t(TAG_A1_AMPERES) is not None else None,
             'W1_watts':    t(TAG_W1_WATTS),
             # AC grid circuit
-            'V2_volts':    round(t(TAG_V2_VOLTS)   / 10,  1) if t(TAG_V2_VOLTS)   else None,
-            'A2_amperes':  round(t(TAG_A2_AMPERES)  / 100, 2) if t(TAG_A2_AMPERES) else None,
+            'V2_volts':    round(t(TAG_V2_VOLTS)   / 10,  1) if t(TAG_V2_VOLTS) is not None else None,
+            'A2_amperes':  round(t(TAG_A2_AMPERES)  / 100, 2) if t(TAG_A2_AMPERES) is not None else None,
             'W2_watts':    t(TAG_W2_WATTS),
             # Grid quality
-            'Hz':          round(t(TAG_HZ)          / 100, 2) if t(TAG_HZ)         else None,
-            'cos_phi':     round(t(TAG_COS_PHI)     / 100, 2) if t(TAG_COS_PHI)    else None,
+            'Hz':          round(t(TAG_HZ)          / 100, 2) if t(TAG_HZ) is not None else None,
+            'cos_phi':     round(t(TAG_COS_PHI)     / 100, 2) if t(TAG_COS_PHI) is not None else None,
             # Temperatures
-            'temp1_C':     round(t(TAG_TEMP1)       / 10,  1) if t(TAG_TEMP1)      else None,
-            'temp2_C':     round(t(TAG_TEMP2)       / 10,  1) if t(TAG_TEMP2)      else None,
+            'temp1_C':     round(t(TAG_TEMP1)       / 10,  1) if t(TAG_TEMP1) is not None else None,
+            'temp2_C':     round(t(TAG_TEMP2)       / 10,  1) if t(TAG_TEMP2) is not None else None,
             # Energy
-            'energy_kwh':  round(t(TAG_ENERGY_KWH)  / 100, 2) if t(TAG_ENERGY_KWH) else None,
+            'energy_kwh':  round(t(TAG_ENERGY_KWH)  / 100, 2) if t(TAG_ENERGY_KWH) is not None else None,
             # Connectivity
             'wifi_signal': t(TAG_WIFI_SIGNAL),
         }

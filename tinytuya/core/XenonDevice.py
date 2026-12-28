@@ -17,7 +17,7 @@ import sys
 from .const import DEVICEFILE, TCPPORT
 from .crypto_helper import AESCipher
 from .error_helper import ERR_CONNECT, ERR_DEVTYPE, ERR_JSON, ERR_KEY_OR_VER, ERR_OFFLINE, ERR_PAYLOAD, ERR_TIMEOUT, error_json
-from .exceptions import DecodeError
+from .exceptions import ConnectionClosedError, DecodeError
 from .message_helper import MessagePayload, TuyaMessage, pack_message, unpack_message, parse_header
 from . import command_types as CT, header as H
 
@@ -539,7 +539,7 @@ class XenonDevice(object):
                 # connection closed?
                 tries -= 1
                 if tries == 0:
-                    raise DecodeError('No data received - connection closed?')
+                    raise ConnectionClosedError('No data received - connection closed?')
                 if self.sendWait is not None:
                     time.sleep(self.sendWait)
                 continue
@@ -778,6 +778,36 @@ class XenonDevice(object):
                     )
                     # timeout reached - return error
                     return error_json(ERR_TIMEOUT)
+                # wait a bit before retrying
+                time.sleep(0.1)
+            except ConnectionClosedError as err:
+                if payload is None and self.socket is not sock and not self.socketPersistent:
+                    # another thread closed or cleared the socket under this receive-only
+                    # call (set_socketPersistent(False) or close()): return as on a
+                    # timeout, and leave any new socket alone
+                    return None
+                if self.socket is sock:
+                    self._check_socket_close(True)
+                sock = None  # closed by this call itself, not by another thread
+                if partial_success:
+                    # we received at least 1 valid message with a null payload, so the send was successful
+                    self._log.debug("Error decoding follow-up data after partial success", exc_info=True)
+                    return None
+                if payload is not None:
+                    do_send = True
+                    retries += 1
+                    self._log.debug("Connection closed while receiving - send retry %s/%s", retries, retry_limit(), exc_info=True)
+                    if retries > retry_limit():
+                        self._log.debug(
+                            "Exceeded tinytuya send retry limit (%s)",
+                            retry_limit()
+                        )
+                        return error_json(ERR_PAYLOAD)
+                else:
+                    self._log.debug("Connection closed while receiving - read retry %s/%s", recv_retries, max_recv_retries, exc_info=True)
+                    recv_retries += 1
+                    if recv_retries > max_recv_retries:
+                        return error_json(ERR_PAYLOAD)
                 # wait a bit before retrying
                 time.sleep(0.1)
             except DecodeError as err:
