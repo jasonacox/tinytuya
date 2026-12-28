@@ -61,7 +61,7 @@ tinytuya/
 
 `XenonDevice` (core/XenonDevice.py) is the base of every local device object. It owns:
 
-- **Socket lifecycle** — connect/retry policy (`connection_retry_limit`, `socketRetryDelay`), persistent vs per-call sockets (`set_socketPersistent`), auto-IP discovery via scanner when `address` is `None` or `'Auto'`.
+- **Socket lifecycle** — connect/retry policy (`connection_retry_limit`, `socketRetryDelay`), persistent vs per-call sockets (`set_socketPersistent`), replacing a persistent socket the device has closed before sending on it (not for receive-only calls), auto-IP discovery via scanner when `address` is `None` or `'Auto'`.
 - **Payload templating** — a layered merge of the module-level `payload_dict` (default → gateway → zigbee → version → dev_type overlays), cached per instance as `self.payload_dict`. `generate_payload()` fills in device IDs, timestamps, and DPS values.
 - **Encryption orchestration** — `_encode_message()` / `_decode_payload()` apply the version-specific crypto described below.
 - **Session key negotiation** — the 3-message nonce exchange required by protocols 3.4/3.5 (`_negotiate_session_key*`). On success `self.local_key` becomes the session key; `self.real_local_key` keeps the device key.
