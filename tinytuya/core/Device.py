@@ -5,6 +5,7 @@ import logging
 import time
 
 from .XenonDevice import XenonDevice, merge_dps_results
+from .error_helper import ERR_JSON, error_json
 from . import command_types as CT
 
 
@@ -179,7 +180,12 @@ class Device(XenonDevice):
         # Query status, pick last device id as that is probably the timer
         if dps_id == 0:
             status = self.status()
-            if isinstance(status, dict) and isinstance(status.get("dps"), dict) and status["dps"]:
+            if not status:
+                status = error_json(ERR_JSON, "set_timer: empty response")
+            elif "Err" not in status and not status.get("dps"):
+                status = error_json(ERR_JSON, "set_timer: no data points")
+
+            if "Err" not in status:
                 devices = status["dps"]
                 devices_numbers = list(devices.keys())
                 try:

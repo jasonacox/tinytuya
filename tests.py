@@ -105,11 +105,13 @@ class TestXenonDevice(unittest.TestCase):
         d._send_receive = MagicMock()
 
         d.status = lambda nowait=False: None
-        self.assertIsNone(d.set_timer(6666))
+        result = d.set_timer(6666)
+        self.assertEqual((result['Err'], result['Payload']), (str(ERR_JSON), 'set_timer: empty response'))
 
-        empty_dps = {"devId": "DEVICE_ID", "dps": {}}
-        d.status = lambda nowait=False: empty_dps
-        self.assertEqual(d.set_timer(6666), empty_dps)
+        for no_dps in ({"devId": "DEVICE_ID", "dps": {}}, {"devId": "DEVICE_ID"}):
+            d.status = lambda nowait=False: no_dps
+            result = d.set_timer(6666)
+            self.assertEqual((result['Err'], result['Payload']), (str(ERR_JSON), 'set_timer: no data points'))
 
         err_status = {"Error": "timeout", "Err": "902"}
         d.status = lambda nowait=False: err_status
