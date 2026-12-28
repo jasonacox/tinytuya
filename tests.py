@@ -20,6 +20,7 @@ import weakref
 import base64
 
 import tinytuya
+from tinytuya.Contrib.SoriaInverterDevice import SoriaInverterDevice
 from tinytuya.Contrib.RFRemoteControlDevice import RFRemoteControlDevice
 from tinytuya.Contrib.IRRemoteControlDevice import IRRemoteControlDevice
 from tinytuya.Contrib.ThermostatDevice import ThermostatDevice
@@ -613,6 +614,25 @@ class TestCloudDeviceLog(unittest.TestCase):
         c, calls = self._cloud(pages=10)
         c.getdevicelog('0123456789abcdef', size=50)
         self.assertEqual(len(calls), 1)
+
+
+class TestSoriaInverterZeroReadings(unittest.TestCase):
+    def test_full_report_keeps_zero_values(self):
+        d = SoriaInverterDevice('DEVICE_ID_HERE', 'IP_ADDRESS_HERE', LOCAL_KEY)
+        # (tag, value) records: DC power, DC volts and amps, grid amps, temperature, grid volts
+        records = [(0x31, 0), (0x32, 0), (0x33, 0), (0x1a, 0), (0x57, 0), (0x07, 2301)]
+        frame = b''.join(bytes([1, 1, 0x10, tag, v >> 8, v & 0xff]) for tag, v in records)
+        d.receive = MagicMock(return_value={'dps': {'21': base64.b64encode(frame).decode()}})
+
+        d.receive_and_update()
+        report = d.get_full_report()
+
+        self.assertEqual(report['V1_volts'], 0.0)
+        self.assertEqual(report['A1_amperes'], 0.0)
+        self.assertEqual(report['A2_amperes'], 0.0)
+        self.assertEqual(report['temp1_C'], 0.0)
+        self.assertEqual(report['V2_volts'], 230.1)
+        self.assertIsNone(report['Hz'])
 
 
 class TestCloudMappingUnits(unittest.TestCase):
