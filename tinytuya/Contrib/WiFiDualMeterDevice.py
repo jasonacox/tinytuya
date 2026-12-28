@@ -214,30 +214,34 @@ class WiFiDualMeterDevice(Device):
     def print_all(self, status_data=None):
         if status_data is None:
             status_data = self.status()
-        print(self.get_forward_energy_total(status_data))
-        print(self.get_reverse_energy_total(status_data))
-        print(self.get_power_a(status_data))
-        print(self.get_dir_cur_a(status_data))
-        print(self.get_dir_cur_b(status_data))
-        print(self.get_power_b(status_data))
-        print(self.get_energy_forward_a(status_data))
-        print(self.get_energy_reverse_a(status_data))
-        print(self.get_energy_forward_b(status_data))
-        print(self.get_energy_reverse_b(status_data))
-        print(self.get_power_factor_a(status_data))
-        print(self.get_freq(status_data))
-        print(self.get_voltage(status_data))
-        print(self.get_current_a(status_data))
-        print(self.get_current_b(status_data))
-        print(self.get_total_power(status_data))
-        print(self.get_voltage_calibration(status_data))
-        print(self.get_current_calibration_a(status_data))
-        print(self.get_power_calibration_a(status_data))
-        print(self.get_energy_calibration_a(status_data))
-        print(self.get_power_factor_b(status_data))
-        print(self.get_power_calibration_b(status_data))
-        print(self.get_energy_calibration_b(status_data))
-        print(self.get_energy_reverse_calibration_a(status_data))
-        print(self.get_energy_reverse_calibration_b(status_data))
-        print(self.get_report_rate(status_data))
+        for getter in (
+            self.get_forward_energy_total,
+            self.get_reverse_energy_total,
+            self.get_power_a,
+            self.get_dir_cur_a,
+            self.get_dir_cur_b,
+            self.get_power_b,
+            self.get_energy_forward_a,
+            self.get_energy_reverse_a,
+            self.get_energy_forward_b,
+            self.get_energy_reverse_b,
+            self.get_power_factor_a,
+            self.get_freq,
+            self.get_voltage,
+            self.get_current_a,
+            self.get_current_b,
+            self.get_total_power,
+            self.get_voltage_calibration,
+            self.get_current_calibration_a,
+            self.get_power_calibration_a,
+            self.get_energy_calibration_a,
+            self.get_power_factor_b,
+            self.get_current_calibration_b,
+            self.get_power_calibration_b,
+            self.get_energy_calibration_b,
+            self.get_energy_reverse_calibration_a,
+            self.get_energy_reverse_calibration_b,
+            self.get_report_rate,
+        ):
+            print(getter(status_data))
 

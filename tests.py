@@ -639,6 +639,17 @@ class TestWiFiDualMeterStatusData(unittest.TestCase):
         self.assertEqual(d.get_voltage(status_data)['ac_voltage_raw'], 230.1)
         d.status.assert_not_called()
 
+    def test_print_all_prints_every_value_from_one_status(self):
+        d = WiFiDualMeterDevice('DEVICE_ID_HERE', 'IP_ADDRESS_HERE', LOCAL_KEY, version=3.3)
+        d.status = MagicMock(return_value={'dps': {dp: 1 for dp in d.dps_data}})
+
+        with patch('builtins.print') as out:
+            d.print_all()
+
+        d.status.assert_called_once_with()
+        printed = {next(iter(c.args[0])) for c in out.call_args_list}
+        self.assertEqual(printed, {v['name'] + '_raw' for v in d.dps_data.values()})
+
 
 class TestDeviceLogContext(unittest.TestCase):
     """Debug lines from device methods carry the device ID; logger names stay __name__ (#746)."""
@@ -4203,7 +4214,7 @@ PRINT_DEVIATIONS = {
     'tinytuya/Cloud.py:<module>': (3, 'Cloud.py:39-41 print a WARN banner at import time when requests is missing'),
     'tinytuya/Contrib/IRRemoteControlDevice.py:head_key_to_pulses': (14, 'IRRemoteControlDevice.py:413-494 debug prints in head_key_to_pulses(), inside "if False:" blocks'),
     'tinytuya/Contrib/IRRemoteControlDevice.py:pulses_to_space_encoded_head_key': (2, 'IRRemoteControlDevice.py:930,968 print on every call of pulses_to_space_encoded_head_key()'),
-    'tinytuya/Contrib/WiFiDualMeterDevice.py:print_all': (26, 'WiFiDualMeterDevice.py:217-242: print_all() is a public method that prints'),
+    'tinytuya/Contrib/WiFiDualMeterDevice.py:print_all': (1, 'WiFiDualMeterDevice.py:246: print_all() is a public method that prints'),
 }
 HEXLIFY_DEVIATIONS = {  # 'path:function': (unguarded calls, note), as for PRINT_DEVIATIONS
     'tinytuya/core/XenonDevice.py:_negotiate_session_key_generate_step_3': (1, 'XenonDevice.py:944 HMAC-mismatch log.debug() hexlifies without an isEnabledFor() guard'),
