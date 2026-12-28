@@ -262,7 +262,7 @@ class IRRemoteControlDevice(Device):
         end_at_time = time.time() + timeout
         try:
             while end_at_time > time.time():
-                timeo = round(time.time() - end_at_time)
+                timeo = round(end_at_time - time.time())
                 if timeo < 1: timeo = 1
                 self.set_socketTimeout(timeo)
 
