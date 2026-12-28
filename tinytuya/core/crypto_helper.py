@@ -79,6 +79,8 @@ class _AESCipher_Base(object):
 
     @staticmethod
     def _unpad(s, verify_padding=False):
+        if not s:
+            raise ValueError("invalid padding (empty input)")
         padlen = ord(s[-1:])
         if padlen < 1 or padlen > 16:
             raise ValueError("invalid padding length byte")

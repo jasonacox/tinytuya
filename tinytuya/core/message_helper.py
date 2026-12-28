@@ -170,6 +170,8 @@ def unpack_message(data, hmac_key=None, header=None, no_retcode=False):
         else:
             retcode_len = 0
         if retcode_len:
+            if len(payload) < retcode_len:
+                raise DecodeError('Not enough data to unpack payload')
             retcode = struct.unpack(H.MESSAGE_RETCODE_FMT, payload[:retcode_len])[0]
             payload = payload[retcode_len:]
 
