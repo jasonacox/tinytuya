@@ -1554,45 +1554,60 @@ class TestMonitorReliability(unittest.TestCase):
         self.assertIn('devR4', mon._reconnect_queue)
         self.assertIn('devR4', mon._devices_in_reconnect)
 
-    def test_run_connector_closes_stale_socket_when_same_device_readded_mid_connect(self):
-        mon = self._make(auto_reconnect=True, reconnect_backoff=0)
-        dev = _FakeDevice('devSame', retry_limit=5)
-        mon.add(dev)
-        old_state = mon._id_to_state['devSame']
-        dev.heartbeat_should_fail = True
-        mon._do_heartbeat(old_state)
-
-        sockets_created = []
-        orig_get_socket = dev._get_socket
-        in_stale_connect = [True]
-
-        def readd_same_object_mid_connect(renew):
-            if in_stale_connect[0]:
-                in_stale_connect[0] = False
-                # Simulate remove(dev); add(dev) completing while stale _get_socket is in flight.
-                mon.remove(dev)
+    def test_same_device_readded_mid_connect(self):
+        """remove(dev); add(dev) while the connector still connects dev: add() waits for that
+        attempt, so the two never use the device's socket and session key at once."""
+        for old_connect_works in (True, False):
+            with self.subTest(old_connect_works=old_connect_works):
+                mon = self._make(auto_reconnect=True, reconnect_backoff=0)
+                dev = _FakeDevice('devSame', retry_limit=5)
                 mon.add(dev)
-                live_sock = dev.socket
-                sockets_created.append(('live', live_sock))
-                # Now stale connect finishes and overwrites dev.socket with a new socket.
-                ok = orig_get_socket(renew)
-                sockets_created.append(('stale', dev.socket))
+                mon._handle_disconnect(mon._id_to_state['devSame'], 'test')
+
+                connecting, finish = threading.Event(), threading.Event()
+                orig_get_socket, old_socks = dev._get_socket, []
+
+                def slow_connect(renew):
+                    dev._get_socket = orig_get_socket
+                    connecting.set()
+                    finish.wait(5)
+                    if old_connect_works:
+                        orig_get_socket(renew)
+                        old_socks.append(dev.socket)
+                        return True
+                    # like XenonDevice, a failed connect closes the device's current socket
+                    if dev.socket is not None:
+                        dev.socket.close()
+                        dev.socket = None
+                    return 905
+                dev._get_socket = slow_connect
+
+                def readd():
+                    mon.remove(dev)
+                    mon.add(dev)
+                    added.set()
+                added = threading.Event()
+                mon._running = True
+                connector = threading.Thread(target=mon._run_connector, daemon=True)
+                app = threading.Thread(target=readd, daemon=True)
+                connector.start()
+                self.assertTrue(connecting.wait(5))
+                app.start()
+                self.assertFalse(added.wait(0.1), 'add() must wait for the running connect')
+                finish.set()
+                self.assertTrue(added.wait(5))
                 mon._running = False
                 mon._stop_event.set()
-                return ok
-            return orig_get_socket(renew)
-        dev._get_socket = readd_same_object_mid_connect
-        mon._running = True
-        mon._run_connector()
+                connector.join(5)
 
-        self.assertEqual(len(sockets_created), 2)
-        live_sock = sockets_created[0][1]
-        stale_sock = sockets_created[1][1]
-        self.assertNotEqual(live_sock.fileno(), -1)
-        self.assertEqual(stale_sock.fileno(), -1)
-        self.assertIsNone(dev.socket)
-        self.assertNotIn('devSame', mon._devices_in_reconnect)
-        live_sock.close()
+                state = mon._id_to_state['devSame']
+                self.assertEqual(dev.socket.fileno(), state.fileno)
+                self.assertEqual([s.fileno() for s in old_socks], [-1] * len(old_socks))
+                self.assertEqual(dev.socketRetryLimit, 0)
+                self.assertNotIn('devSame', mon._devices_in_reconnect)
+                mon.command(dev, 'set_value', 1, True)
+                mon._drain_queue()
+                self.assertEqual(len(dev.method_calls), 1)
 
     def test_run_connector_does_not_requeue_live_replacement_on_failure(self):
         mon = self._make(auto_reconnect=True, reconnect_backoff=0)

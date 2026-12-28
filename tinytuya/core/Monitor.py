@@ -222,6 +222,10 @@ class Monitor:
         self._register_lock = threading.Lock()
         # remove()/stop() restoring a device's retry limits vs. the connector re-forcing them to 0
         self._limits_lock = threading.Lock()
+        # Devices (by id()) the connector is connecting right now, guarded by _limits_lock.
+        # add() waits on the condition: two connects must not share one device object.
+        self._connecting = set()
+        self._connect_done = threading.Condition(self._limits_lock)
         self._connector_thread = None
         self._devices_in_reconnect = set()  # device_ids currently being processed
         # Set on stop() so the connector thread's backoff wait is interruptible
@@ -238,6 +242,9 @@ class Monitor:
 
         Opens a persistent connection to the device (blocking) and
         registers its socket with the selector.
+
+        If the device was removed while a reconnect was still running, this first
+        waits for that attempt to end.
 
         Args:
             device: A tinytuya Device (must have ``persist=True`` or
@@ -257,6 +264,12 @@ class Monitor:
         if device.id in self._id_to_state:
             log.warning('Device %s already registered with Monitor', device.id)
             return _DeviceProxy(self, device)
+
+        # The device may have been removed while the connector was still connecting it.
+        # That attempt uses this object's socket and session key, so let it end first.
+        with self._connect_done:
+            while id(device) in self._connecting:
+                self._connect_done.wait()
 
         # Ensure persistent connection mode
         if not device.socketPersistent:
@@ -809,6 +822,7 @@ class Monitor:
                 if current:
                     device.socketRetryLimit = state.saved_retry_limit
                     device.sendRetryLimit = state.saved_send_retry_limit
+                    self._connecting.add(id(device))
             if not current:
                 # removed, or removed and added again, during the backoff: drop this attempt
                 self._drop_reconnect(device_id)
@@ -822,23 +836,16 @@ class Monitor:
                 # Back to fail-fast, unless remove() or stop() handed the device back
                 # (with its own limits) during the connect.
                 with self._limits_lock:
-                    existing = self._id_to_state.get(device_id)
-                    current = existing is state
+                    current = self._id_to_state.get(device_id) is state
                     if current:
                         device.socketRetryLimit = 0
                         device.sendRetryLimit = 0
                     elif result is True and device.socket is not None:
-                        if existing is None or existing.device is not device or existing.fileno is None:
-                            sock_to_close = device.socket
-                            device.socket = None
-                        else:
-                            try:
-                                cur_fd = device.socket.fileno()
-                            except Exception:
-                                cur_fd = None
-                            if cur_fd != existing.fileno:
-                                sock_to_close = device.socket
-                                device.socket = None
+                        # add() of this device is still waiting, so the socket is ours
+                        sock_to_close = device.socket
+                        device.socket = None
+                    self._connecting.discard(id(device))
+                    self._connect_done.notify_all()
 
             if sock_to_close is not None:
                 try:
