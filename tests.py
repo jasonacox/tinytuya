@@ -516,8 +516,10 @@ class TestRFRemoteControlDevice(unittest.TestCase):
             now[0] += 9.7 if now[0] == 1000.0 else 0.4
             return None
 
+        import importlib
+        ir_mod = importlib.import_module('tinytuya.Contrib.IRRemoteControlDevice')
         d._send_receive = MagicMock(side_effect=fake_send_receive)
-        with patch('tinytuya.Contrib.IRRemoteControlDevice.time.time', side_effect=lambda: now[0]), \
+        with patch.object(ir_mod.time, 'time', side_effect=lambda: now[0]), \
              patch.object(d, 'set_socketTimeout', wraps=d.set_socketTimeout) as mock_set_timeout:
             result = d.receive_button(timeout=10)
 
@@ -538,8 +540,10 @@ class TestRFRemoteControlDevice(unittest.TestCase):
             now[0] += 9.7 if now[0] == 1000.0 else 0.4
             return None
 
+        import importlib
+        rf_mod = importlib.import_module('tinytuya.Contrib.RFRemoteControlDevice')
         d._send_receive = MagicMock(side_effect=fake_send_receive)
-        with patch('tinytuya.Contrib.RFRemoteControlDevice.time.time', side_effect=lambda: now[0]), \
+        with patch.object(rf_mod.time, 'time', side_effect=lambda: now[0]), \
              patch.object(d, 'set_socketTimeout', wraps=d.set_socketTimeout) as mock_set_timeout:
             result = d.rf_receive_button(timeout=10)
 
