@@ -3,3 +3,7 @@
 
 class DecodeError(Exception):
     pass
+
+
+class ConnectionClosedError(DecodeError):
+    pass
