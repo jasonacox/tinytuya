@@ -760,7 +760,7 @@ class BulbDevice(Device):
     def white_percentage(self, state=None, nowait=False):
         if not state:
             state = self.state(nowait=nowait)
-        return (self.brightness_percentage(state=state, nowait=nowait), self.colourtemp_percentage(state=state, nowait=nowait))
+        return (self.get_brightness_percentage(state=state, nowait=nowait), self.get_colourtemp_percentage(state=state, nowait=nowait))
 
     #def white(self, state=None, nowait=False):
     #    pass
@@ -768,7 +768,10 @@ class BulbDevice(Device):
     def get_brightness_percentage(self, state=None, nowait=False):
         if (not self.dpset['value_max']) or (self.dpset['value_max'] < 1):
             raise RuntimeError("Bulb capabilitiy 'value_max' not set, unable to calculate percentage.")
-        return self.brightness(state=state, nowait=nowait) / self.dpset['value_max'] * 100.0
+        value = self.brightness(state=state, nowait=nowait)
+        if value is None: # not reported by this bulb
+            return None
+        return value / self.dpset['value_max'] * 100.0
 
     def brightness(self, state=None, nowait=False):
         """Return brightness value"""
@@ -777,7 +780,10 @@ class BulbDevice(Device):
     def get_colourtemp_percentage(self, state=None, nowait=False):
         if (not self.dpset['value_max']) or (self.dpset['value_max'] < 1):
             raise RuntimeError("Bulb capabilitiy 'value_max' not set, unable to calculate percentage.")
-        return self.colourtemp(state=state, nowait=nowait) / self.dpset['value_max'] * 100.0
+        value = self.colourtemp(state=state, nowait=nowait)
+        if value is None: # not reported by this bulb
+            return None
+        return value / self.dpset['value_max'] * 100.0
 
     def colourtemp(self, state=None, nowait=False):
         """Return colour temperature"""

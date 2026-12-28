@@ -563,6 +563,7 @@ class ThermostatDevice(Device):
                 def __setitem__( self, key, data ):
                     if not isinstance( key, int ):
                         setattr( self, key, data )
+                        return
 
                     if key == 0: self.participation = data
                     elif key == 1: self.time = data
@@ -754,7 +755,7 @@ class ThermostatDevice(Device):
 
         def setPeriod( self, day, period, **kwargs ):
             day = self.day_to_idx( day )
-            #period = self.period_to_idx( period )
+            period = self.day_data[day].period_to_idx( period )
 
             if 'delete' in kwargs:
                 self.day_data[day][period] = self.ScheduleDay.SchedulePeriod( self )
@@ -771,7 +772,7 @@ class ThermostatDevice(Device):
             if 'coolto' in kwargs:
                 self.day_data[day][period].coolto = kwargs['coolto']
 
-            if self.day_data[day][period][0] > 3 and self.day_data[day][period][1] < 1440:
+            if self.day_data[day][period][0] > 3 and (isinstance(self.day_data[day][period][1], str) or self.day_data[day][period][1] < 1440):
                 if self.day_data[day][period][0] != 0xFF:
                     log.warn('Selected participation flag is out of range, setting to %d', period)
                 self.day_data[day][period][0] = period & 3
