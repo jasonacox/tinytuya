@@ -2070,6 +2070,62 @@ class TestScannerRobustness(unittest.TestCase):
             self._run([], select_fn=select, discover=False, snapshot=snapshot)
         self.assertEqual(calls, ['write'])
 
+    def test_getmyIPaddr_closes_socket_on_connect_error(self):
+        sock = MagicMock()
+        sock.connect.side_effect = OSError('network unreachable')
+        with patch.object(tinytuya.scanner.socket, 'socket', return_value=sock):
+            with self.assertRaises(OSError):
+                tinytuya.scanner.getmyIPaddr()
+        sock.close.assert_called_once()
+
+    def test_send_discovery_request_closes_socket_on_bind_error(self):
+        if not tinytuya.AESCipher.CRYPTOLIB_HAS_GCM:
+            self.skipTest('GCM not available')
+        sock = MagicMock()
+        sock.bind.side_effect = OSError('cannot assign requested address')
+        iface_list = {'192.0.2.99': {'broadcast': '192.0.2.255'}}
+        with patch.object(tinytuya.scanner.socket, 'socket', return_value=sock):
+            res = tinytuya.scanner.send_discovery_request(iface_list)
+        self.assertIs(res, iface_list)
+        sock.close.assert_called_once()
+        self.assertNotIn('socket', iface_list['192.0.2.99'])
+
+    def test_devices_closes_udp_sockets_on_bind_error_and_empty_networks(self):
+        created = []
+
+        def make_fail_third(*_a, **_kw):
+            s = MagicMock()
+            created.append(s)
+            if len(created) == 3:
+                s.bind.side_effect = OSError('port in use')
+            return s
+
+        with patch.object(tinytuya.scanner.socket, 'socket', side_effect=make_fail_third):
+            with self.assertRaises(OSError):
+                tinytuya.scanner.devices(discover=True)
+        self.assertEqual(len(created), 3)
+        for s in created:
+            s.close.assert_called_once()
+
+        created_empty = []
+        with patch.object(tinytuya.scanner.socket, 'socket', side_effect=lambda *_a, **_kw: created_empty.append(MagicMock()) or created_empty[-1]), \
+                patch.object(tinytuya.scanner, 'PSULIBS', True), \
+                patch.object(tinytuya.scanner, 'getmyIPs', return_value=None):
+            res = tinytuya.scanner.devices(discover=True, forcescan=True, tuyadevices=[{'id': '1', 'key': LOCAL_KEY}])
+        self.assertIsNone(res)
+        self.assertEqual(len(created_empty), 3)
+        for s in created_empty:
+            s.close.assert_called_once()
+
+        created_exc = []
+        with patch.object(tinytuya.scanner.socket, 'socket', side_effect=lambda *_a, **_kw: created_exc.append(MagicMock()) or created_exc[-1]), \
+                patch.object(tinytuya.scanner, 'get_ip_to_broadcast', side_effect=RuntimeError('boom')):
+            with self.assertRaises(RuntimeError):
+                tinytuya.scanner.devices(discover=True)
+        self.assertEqual(len(created_exc), 3)
+        for s in created_exc:
+            s.close.assert_called_once()
+
 
 # ---------------------------------------------------------------------------
 # Wire-path tests: real Device API -> framing -> crypto -> fake device -> back
