@@ -10,6 +10,7 @@
 * **Scanner**: sockets are now closed when a scan fails to bind a port, ends early or is interrupted. Via [#799](https://github.com/jasonacox/tinytuya/pull/799) by @mkranjcic.
 * **RFRemoteControlDevice**: `rf_send_key()` now sends every key of a list or tuple. Each one was stored as `key1`, so only the last was sent. Via [#795](https://github.com/jasonacox/tinytuya/pull/795) by @omarmohelal.
 * **SoriaInverterDevice**: `get_full_report()` now reports a zero reading as `0` instead of `None`, for example DC volts and amps while the panels produce nothing. `None` still means the value was not in the report. Via [#803](https://github.com/jasonacox/tinytuya/pull/803) by @omarmohelal.
+* **ThermostatDevice**: `schedule.setPeriod()` no longer raises `TypeError` when an unused period is filled using a period name or a time such as `'8:30'`, and `period['heatto'] = 18` no longer raises `IndexError`. Via [#805](https://github.com/jasonacox/tinytuya/pull/805) by @omarmohelal.
 
 ## v1.22.0 - Clean Socket Shutdown & Preserved Spaces
 

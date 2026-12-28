@@ -20,6 +20,7 @@ import weakref
 import base64
 
 import tinytuya
+from tinytuya.Contrib.ThermostatDevice import ThermostatDevice
 from tinytuya.Contrib.SoriaInverterDevice import SoriaInverterDevice
 from tinytuya.Contrib.RFRemoteControlDevice import RFRemoteControlDevice
 from tinytuya.Contrib.IRRemoteControlDevice import IRRemoteControlDevice
@@ -463,6 +464,25 @@ class TestRFRemoteControlDevice(unittest.TestCase):
                     payloads.append(d._send_receive.call_args[0][0].payload)
                 self.assertEqual(payloads[0], payloads[1])
                 self.assertNotIn(b' ', payloads[1])
+
+
+class TestThermostatSchedule(unittest.TestCase):
+    def test_set_period_by_name_on_unused_period(self):
+        schedule = ThermostatDevice.ThermostatSchedule(None, '118')
+
+        schedule.setPeriod('monday', 'away', time='8:30', heatto=18.0)
+
+        period = schedule['monday']['away']
+        self.assertEqual(period.participation, 1)
+        self.assertEqual(period.time, '8:30')
+        self.assertEqual(period.heatto, 18.0)
+
+    def test_period_item_assignment_by_name(self):
+        schedule = ThermostatDevice.ThermostatSchedule(None, '118')
+
+        schedule['monday']['wake']['heatto'] = 18.0
+
+        self.assertEqual(schedule['monday']['wake'].heatto, 18.0)
 
 
 class TestIRHeadKey(unittest.TestCase):
