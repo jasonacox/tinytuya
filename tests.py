@@ -20,6 +20,7 @@ import weakref
 import base64
 
 import tinytuya
+from tinytuya.Contrib.SoriaInverterDevice import SoriaInverterDevice
 from tinytuya.Contrib.RFRemoteControlDevice import RFRemoteControlDevice
 from tinytuya.Contrib.IRRemoteControlDevice import IRRemoteControlDevice
 from tinytuya.core import message_helper as mh
@@ -602,6 +603,25 @@ class TestCloudDeviceLog(unittest.TestCase):
         c, calls = self._cloud(pages=10)
         c.getdevicelog('0123456789abcdef', size=50)
         self.assertEqual(len(calls), 1)
+
+
+class TestSoriaInverterZeroReadings(unittest.TestCase):
+    def test_full_report_keeps_zero_values(self):
+        d = SoriaInverterDevice('DEVICE_ID_HERE', 'IP_ADDRESS_HERE', LOCAL_KEY)
+        # (tag, value) records: DC power, DC volts and amps, grid amps, temperature, grid volts
+        records = [(0x31, 0), (0x32, 0), (0x33, 0), (0x1a, 0), (0x57, 0), (0x07, 2301)]
+        frame = b''.join(bytes([1, 1, 0x10, tag, v >> 8, v & 0xff]) for tag, v in records)
+        d.receive = MagicMock(return_value={'dps': {'21': base64.b64encode(frame).decode()}})
+
+        d.receive_and_update()
+        report = d.get_full_report()
+
+        self.assertEqual(report['V1_volts'], 0.0)
+        self.assertEqual(report['A1_amperes'], 0.0)
+        self.assertEqual(report['A2_amperes'], 0.0)
+        self.assertEqual(report['temp1_C'], 0.0)
+        self.assertEqual(report['V2_volts'], 230.1)
+        self.assertIsNone(report['Hz'])
 
 
 class TestCloudMappingUnits(unittest.TestCase):
@@ -3404,6 +3424,189 @@ class TestSocketClearedDuringReceive(_SocketCase, _WireTestCase):
             result = d.status()
         self.assertEqual(result['dps'], {'1': True})
         self.assertEqual(fake.connections, 2)
+
+
+class _EOFOnDropSocket(_FakeSocket):
+    """_FakeSocket that returns b'' (EOF) on recv() once peer_closed is set."""
+
+    def __init__(self, device, chunk=None):
+        super().__init__(device, chunk)
+        self.peer_closed = False
+        self.closed = False
+
+    def sendall(self, data):
+        if self.peer_closed:
+            return
+        super().sendall(data)
+
+    def recv(self, length):
+        if self.peer_closed and not self.rx:
+            return b''
+        return super().recv(length)
+
+    def close(self):
+        self.closed = True
+
+
+class TestDecodeErrorClosesSocket(_WireTestCase):
+    """DecodeError in _send_receive() must close the dead/corrupt socket
+    before retrying so _get_socket(False) opens a fresh connection instead of
+    reusing the dead socket."""
+
+    def _attach_eof(self, fake):
+        sockets = []
+        names = ('AF_INET', 'AF_INET6', 'SOCK_STREAM', 'IPPROTO_TCP', 'TCP_NODELAY', 'timeout')
+        sockmod = types.SimpleNamespace(**{n: getattr(_socket_mod, n) for n in names})
+
+        def make_sock(family, kind):
+            s = _EOFOnDropSocket(fake)
+            sockets.append(s)
+            return s
+        sockmod.socket = make_sock
+        self._patch(_xenon_mod, 'socket', sockmod)
+        return sockets
+
+    def test_persistent_status_reconnects_after_remote_close(self):
+        fake = FakeTuyaDevice(3.4, dps={'1': True, '2': 42})
+        sockets = self._attach_eof(fake)
+        d = tinytuya.Device('DEVICE_ID_HERE', '192.0.2.10', LOCAL_KEY, version=3.4, persist=True)
+        self.addCleanup(d.close)
+
+        res1 = d.status()
+        self.assertEqual(res1['dps'], {'1': True, '2': 42})
+        self.assertEqual(fake.connections, 1)
+        self.assertEqual(fake.negotiations, 1)
+        first_sock = d.socket
+
+        # Remote peer closes the idle persistent socket
+        first_sock.peer_closed = True
+        with self.assertLogs(_xenon_mod.log, logging.DEBUG):
+            res2 = d.status()
+        self.assertEqual(res2['dps'], {'1': True, '2': 42})
+        self.assertTrue(first_sock.closed)
+        self.assertIsNot(d.socket, first_sock)
+        self.assertEqual(fake.connections, 2)
+        self.assertEqual(fake.negotiations, 2)
+        self.assertEqual(len(sockets), 2)
+
+    def test_receive_only_reconnects_after_remote_close(self):
+        for persist in (True, False):
+            with self.subTest(persist=persist):
+                fake = FakeTuyaDevice(3.3, dps={'1': False})
+                sockets = self._attach_eof(fake)
+                d = tinytuya.Device('DEVICE_ID_HERE', '192.0.2.10', LOCAL_KEY, version=3.3, persist=persist)
+                self.addCleanup(d.close)
+
+                # Close the first connection on accept, then push data on the second
+                real_connect = fake.connect
+
+                def connect_drop_first():
+                    real_connect()
+                    if fake.connections == 1:
+                        sockets[-1].peer_closed = True
+                    else:
+                        sockets[-1].rx += fake._frame(CMD.STATUS, fake._seal(fake._status({'1': False}), True), 1)
+                fake.connect = connect_drop_first
+
+                with self.assertLogs(_xenon_mod.log, logging.DEBUG):
+                    res = d.receive()
+                self.assertEqual(res['dps'], {'1': False})
+                self.assertTrue(sockets[0].closed)
+                self.assertEqual(fake.connections, 2)
+
+    def test_corrupt_gcm_tag_closes_socket_and_retries(self):
+        if not HAS_GCM:
+            self.skipTest('crypto backend has no GCM support')
+        fake = FakeTuyaDevice(3.5, dps={'1': True})
+        sockets = self._attach_eof(fake)
+        fake.corrupt_tags = 1
+        d = tinytuya.Device('DEVICE_ID_HERE', '192.0.2.10', LOCAL_KEY, version=3.5)
+        self.addCleanup(d.close)
+
+        with self.assertLogs(_xenon_mod.log, logging.DEBUG):
+            res = d.status()
+        self.assertEqual(res['dps'], {'1': True})
+        self.assertTrue(sockets[0].closed)
+        self.assertEqual(fake.connections, 2)
+
+    def test_corrupt_gcm_tag_respects_send_retry_limit_zero(self):
+        if not HAS_GCM:
+            self.skipTest('crypto backend has no GCM support')
+        fake = FakeTuyaDevice(3.5, dps={'1': True})
+        self._attach_eof(fake)
+        fake.corrupt_tags = 1
+        d = tinytuya.Device('DEVICE_ID_HERE', '192.0.2.10', LOCAL_KEY, version=3.5, send_retry_limit=0)
+        self.addCleanup(d.close)
+
+        with self.assertLogs(_xenon_mod.log, logging.DEBUG):
+            res = d.status()
+        self.assertEqual(res['Err'], str(ERR_TIMEOUT))
+        self.assertEqual(fake.connections, 1)
+        self.assertEqual(len(fake.requests), 1)
+
+    def test_corrupt_gcm_tag_recovers_following_good_frame(self):
+        if not HAS_GCM:
+            self.skipTest('crypto backend has no GCM support')
+        fake = FakeTuyaDevice(3.5, dps={'1': True})
+        sockets = self._attach_eof(fake)
+        d = tinytuya.Device('DEVICE_ID_HERE', '192.0.2.10', LOCAL_KEY, version=3.5, persist=True, send_retry_limit=0)
+        self.addCleanup(d.close)
+
+        real_rb = fake.receive_bytes
+
+        def bad_then_good(data):
+            good = real_rb(data)
+            if len(fake.requests) == 1:
+                bad = bytearray(good)
+                bad[-20] ^= 0xFF
+                return bytes(bad) + good
+            return good
+        fake.receive_bytes = bad_then_good
+
+        with self.assertLogs(_xenon_mod.log, logging.DEBUG):
+            res = d.status()
+        self.assertEqual(res['dps'], {'1': True})
+        self.assertFalse(sockets[0].closed)
+        self.assertIs(d.socket, sockets[0])
+        self.assertEqual(fake.connections, 1)
+        self.assertEqual(len(fake.requests), 1)
+
+    def test_decode_error_leaves_new_socket_alone_when_persist_cleared(self):
+        fake = FakeTuyaDevice(3.3, dps={'1': True})
+        self._attach_eof(fake)
+        d = tinytuya.Device('DEVICE_ID_HERE', '192.0.2.10', LOCAL_KEY, version=3.3, persist=True)
+        self.addCleanup(d.close)
+        new = MagicMock()
+
+        def receive():
+            d.socketPersistent = False
+            d.socket = new
+            raise DecodeError('corrupt frame')
+        with patch.object(d, '_receive', side_effect=receive):
+            self.assertIsNone(d.receive())
+        new.close.assert_not_called()
+        self.assertIs(d.socket, new)
+
+    def test_partial_success_decode_error_closes_socket_and_returns_none(self):
+        fake = FakeTuyaDevice(3.3, dps={'1': False})
+        sockets = self._attach_eof(fake)
+        d = tinytuya.Device('DEVICE_ID_HERE', '192.0.2.10', LOCAL_KEY, version=3.3, persist=True)
+        self.addCleanup(d.close)
+
+        real_rb = fake.receive_bytes
+
+        def ack_then_drop(data):
+            reply = real_rb(data)
+            sockets[-1].peer_closed = True
+            return reply[:28]  # valid empty 55AA ACK only, then EOF on follow-up read
+        fake.receive_bytes = ack_then_drop
+
+        with self.assertLogs(_xenon_mod.log, logging.DEBUG):
+            res = d.turn_on()
+        self.assertIsNone(res)
+        self.assertTrue(sockets[0].closed)
+        self.assertIsNone(d.socket)
+        self.assertEqual(fake.connections, 1)
 
 
 # ---------------------------------------------------------------------------
