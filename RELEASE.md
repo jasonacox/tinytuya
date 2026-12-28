@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Bug fixes
+* **ThermostatDevice**: `schedule.setPeriod()` no longer raises `TypeError` when an unused period is filled using a period name or a time such as `'8:30'`, and `period['heatto'] = 18` no longer raises `IndexError`.
 * **BulbDevice**: `set_scene()` no longer raises `KeyError` on Type A bulbs, where the scene number is part of the mode DP. Via [#794](https://github.com/jasonacox/tinytuya/pull/794) by @omarmohelal.
 * **IRRemoteControlDevice**: `pulses_to_head_key()` no longer gives the time of the one bit and another time the same symbol (`$`) in a type 2 head. Codes whose mark and zero space differ (Sharp, JVC, many air conditioners) came out with wrong pulse times, so the device sent a different signal. `pronto_to_head_key()` uses the same function. Via [#792](https://github.com/jasonacox/tinytuya/pull/792) by @Claniel.
 * **Cloud mapping units**: units containing an `f` or `c` are no longer rewritten as temperatures (`cm` became `°Cm`, `sec` became `se°C`). Only a bare `f`, `c`, `°f` or `°c` is converted. Via [#796](https://github.com/jasonacox/tinytuya/pull/796) by @omarmohelal.
