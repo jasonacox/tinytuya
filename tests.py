@@ -419,6 +419,61 @@ class TestXenonDevice(unittest.TestCase):
         self.assertEqual(d.white_percentage(), (None, None))
 
 
+class TestDecodePayloadNonDict(unittest.TestCase):
+    def _make_v34_device(self):
+        d = tinytuya.OutletDevice('DEVICE_ID_HERE', 'IP_ADDRESS_HERE', LOCAL_KEY)
+        d.set_version(3.4)
+        return d
+
+    def _encrypt_v34(self, raw_bytes):
+        return mh.AESCipher(LOCAL_KEY.encode('latin1')).encrypt(raw_bytes, use_base64=False)
+
+    def test_decode_payload_non_dict_json(self):
+        d = self._make_v34_device()
+        for raw in (b'null', b'123', b'true', b'["data"]'):
+            with self.subTest(raw=raw):
+                result = d._decode_payload(self._encrypt_v34(raw))
+                self.assertIsInstance(result, dict)
+                self.assertEqual(result['Err'], str(ERR_JSON))
+                self.assertEqual(result['invalid_json'], raw.decode())
+
+    def test_decode_payload_non_dict_data_field(self):
+        d = self._make_v34_device()
+        cases = [
+            (b'{"data": null}', {'data': None}),
+            (b'{"data": 123}', {'data': 123}),
+            (b'{"data": ["dps"]}', {'data': ['dps']}),
+        ]
+        for raw, expected in cases:
+            with self.subTest(raw=raw):
+                result = d._decode_payload(self._encrypt_v34(raw))
+                self.assertEqual(result, expected)
+                self.assertNotIn('dps', result)
+
+    def test_decode_payload_v34_promotes_dps(self):
+        d = self._make_v34_device()
+        result = d._decode_payload(self._encrypt_v34(b'{"data": {"dps": {"1": true}}}'))
+        self.assertEqual(result['dps'], {'1': True})
+        self.assertEqual(result['data'], {'dps': {'1': True}})
+
+    def test_process_message_with_children_non_dict(self):
+        gw = self._make_v34_device()
+        child = tinytuya.OutletDevice('CHILD_ID_HERE', 'IP_ADDRESS_HERE', LOCAL_KEY, cid='child1', parent=gw)
+        self.assertIn('CHILD_ID_HERE', gw.children)
+        self.assertIs(gw.children['CHILD_ID_HERE'], child)
+
+        for raw in (b'null', b'123', b'["data"]'):
+            with self.subTest(raw=raw):
+                msg = mh.TuyaMessage(1, 0x08, 0, self._encrypt_v34(raw), 0, True, mh.H.PREFIX_55AA_VALUE, False)
+                result = gw._process_message(msg)
+                self.assertIsInstance(result, dict)
+                self.assertEqual(result['Err'], str(ERR_JSON))
+                self.assertEqual(result['invalid_json'], raw.decode())
+
+        msg = mh.TuyaMessage(1, 0x08, 0, self._encrypt_v34(b'{"data": null}'), 0, True, mh.H.PREFIX_55AA_VALUE, False)
+        self.assertEqual(gw._process_message(msg), {'data': None})
+
+
 def build_mock_rf():
     d = RFRemoteControlDevice('DEVICE_ID_HERE', 'IP_ADDRESS_HERE', LOCAL_KEY, control_type=1)
     d.set_version(3.3)
@@ -3151,6 +3206,26 @@ class TestWireBehavior(_WireTestCase):
                 self.assertEqual(fake.children['15 87 03 B7'], {'3': 100, '2': 50})
                 for _, request in fake.requests:
                     self.assertEqual(request.get('cid') or request['data']['cid'], '15 87 03 B7')
+
+
+class TestStatusNonDictWire(_WireTestCase):
+    """End-to-end Device.status() must not crash on non-dict JSON or non-dict data."""
+
+    def test_status_non_dict_json_returns_err_json(self):
+        d, fake = self.make(3.4)
+        for raw in (b'123', b'null'):
+            with self.subTest(raw=raw):
+                fake.raw_reply = raw
+                result = d.status()
+                self.assertIsInstance(result, dict)
+                self.assertEqual(result['Err'], str(ERR_JSON))
+                self.assertEqual(result['invalid_json'], raw.decode())
+
+    def test_status_non_dict_data_field_returns_cleanly(self):
+        d, fake = self.make(3.4)
+        fake.raw_reply = b'{"data": null}'
+        result = d.status()
+        self.assertEqual(result, {'data': None})
 
 
 class TestSendRetryLimitWire(_WireTestCase):

@@ -895,10 +895,11 @@ class XenonDevice(object):
         found_child = False
         if self.children:
             found_cid = None
-            if result and 'cid' in result:
-                found_cid = result['cid']
-            elif result and 'data' in result and type(result['data']) == dict and 'cid' in result['data']:
-                found_cid = result['data']['cid']
+            if isinstance(result, dict):
+                if 'cid' in result:
+                    found_cid = result['cid']
+                elif 'data' in result and isinstance(result['data'], dict) and 'cid' in result['data']:
+                    found_cid = result['data']['cid']
 
             if found_cid:
                 for c in self.children:
@@ -1022,12 +1023,22 @@ class XenonDevice(object):
             json_payload = error_json(ERR_JSON, payload)
             json_payload['invalid_json'] = payload
 
+        if not isinstance(json_payload, dict):
+            json_payload = error_json(ERR_JSON, payload)
+            json_payload['invalid_json'] = payload
+
         if invalid_json and isinstance(json_payload, dict):
             # give it to the user so they can try to decode it if they want
             json_payload['invalid_json'] = invalid_json
 
         # v3.4 stuffs it into {"data":{"dps":{"1":true}}, ...}
-        if "dps" not in json_payload and "data" in json_payload and "dps" in json_payload['data']:
+        if (
+            isinstance(json_payload, dict)
+            and "dps" not in json_payload
+            and "data" in json_payload
+            and isinstance(json_payload['data'], dict)
+            and "dps" in json_payload['data']
+        ):
             json_payload['dps'] = json_payload['data']['dps']
 
         return json_payload
