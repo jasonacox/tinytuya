@@ -185,7 +185,7 @@ class _AESCipher_pyaes(_AESCipher_Base):
         if use_base64:
             enc = base64.b64decode(enc)
 
-        if len(enc) % 16 != 0:
+        if not enc or len(enc) % 16 != 0:
             raise ValueError("invalid length: %d" % len(enc))
 
         cipher = pyaes.blockfeeder.Decrypter(
