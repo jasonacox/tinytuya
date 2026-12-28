@@ -20,10 +20,10 @@ import weakref
 import base64
 
 import tinytuya
+from tinytuya.Contrib.ThermostatDevice import ThermostatDevice
 from tinytuya.Contrib.SoriaInverterDevice import SoriaInverterDevice
 from tinytuya.Contrib.RFRemoteControlDevice import RFRemoteControlDevice
 from tinytuya.Contrib.IRRemoteControlDevice import IRRemoteControlDevice
-from tinytuya.Contrib.ThermostatDevice import ThermostatDevice
 from tinytuya.core import message_helper as mh
 from tinytuya.core.exceptions import DecodeError
 from tinytuya.core.error_helper import ERR_CONNECT, ERR_JSON, ERR_PAYLOAD, ERR_TIMEOUT
