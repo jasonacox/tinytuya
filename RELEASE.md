@@ -1,5 +1,10 @@
 # RELEASE NOTES
 
+## Unreleased
+
+### Bug fixes
+* **ThermostatDevice**: an empty sensor list (DP 122 or 125 to 128) in a response no longer raises `TypeError`, so `status()` and `receive()` still update the other values. Via [#813](https://github.com/jasonacox/tinytuya/pull/813) by @socaseinpoint.
+
 ## v1.22.1 - Connection & Device Fixes
 
 ### Bug fixes
@@ -16,7 +21,6 @@
 * **Persistent connections**: the first command after a device closed an idle connection is no longer lost. With `nowait=True` it returned as if sent, and when the device had pushed a last status before closing, that old status came back as the reply. A closed connection is now replaced before sending, and anything unread on it is dropped. On Windows and macOS a close behind an unread status is still not noticed. For [#559](https://github.com/jasonacox/tinytuya/issues/559) (analysis by @csch10). Via [#804](https://github.com/jasonacox/tinytuya/pull/804) by @massari90.
 * **SoriaInverterDevice**: `get_full_report()` now reports a zero reading as `0` instead of `None`, for example DC volts and amps while the panels produce nothing. `None` still means the value was not in the report. Via [#803](https://github.com/jasonacox/tinytuya/pull/803) by @omarmohelal.
 * **ThermostatDevice**: `schedule.setPeriod()` no longer raises `TypeError` when an unused period is filled using a period name or a time such as `'8:30'`, and `period['heatto'] = 18` no longer raises `IndexError`. Via [#805](https://github.com/jasonacox/tinytuya/pull/805) by @omarmohelal.
-* **ThermostatDevice**: an empty sensor list (DP 122 or 125 to 128) in a response no longer raises `TypeError`, so `status()` and `receive()` still update the other values.
 
 ### Documentation
 * **Zigbee metering**: how to get fresh power, voltage and current readings from Zigbee sub-devices behind a gateway. Via [#791](https://github.com/jasonacox/tinytuya/pull/791) by @dnepromell.
