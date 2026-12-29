@@ -4492,6 +4492,41 @@ class TestCloud(unittest.TestCase):
         self.assertIsInstance(result, dict)
         self.assertEqual(result['Err'], str(tinytuya.ERR_CLOUD))
 
+    def test_getdevices_error_json_second_account_old_list(self):
+        err = tinytuya.error_json(tinytuya.ERR_CLOUD, 'second account failed')
+        c = self.start(
+            TOKEN_REPLY,
+            {'success': True, 'result': {'uid': 'u1'}},
+            {'success': True, 'result': {'uid': 'u2'}},
+            {'success': True, 'result': {'uid': 'u3'}},
+            {'success': True, 'result': [{'id': 'dev1', 'name': 'Lamp', 'local_key': 'key1', 'product_id': 'p1'}]},
+            dict(err),
+            apiDeviceID='dev1, dev2, dev3',
+        )
+        c.use_old_device_list = True
+        result = c.getdevices()
+        self.assertIsInstance(result, dict)
+        self.assertEqual(result['Err'], str(tinytuya.ERR_CLOUD))
+        # u3 must not be queried after u2 fails
+        paths = [urlsplit(call.url).path for call in self.server.calls[1:]]
+        self.assertEqual(paths, [
+            '/v1.0/devices/dev1', '/v1.0/devices/dev2', '/v1.0/devices/dev3',
+            '/v1.0/users/u1/devices', '/v1.0/users/u2/devices',
+        ])
+
+    def test_getdevices_error_json_second_account_new_list(self):
+        err = tinytuya.error_json(tinytuya.ERR_CLOUD, 'second account failed')
+        c = self.start(
+            TOKEN_REPLY,
+            {'success': True, 'result': {'devices': [{'id': 'dev1', 'uid': 'u1'}, {'id': 'dev2', 'uid': 'u2'}], 'has_more': False, 'total': 2}},
+            {'success': True, 'result': {'list': [{'id': 'dev1', 'name': 'Lamp', 'local_key': 'key1', 'product_id': 'p1'}], 'has_more': False, 'total': 1}},
+            dict(err),
+        )
+        c.use_old_device_list = False
+        result = c.getdevices()
+        self.assertIsInstance(result, dict)
+        self.assertEqual(result['Err'], str(tinytuya.ERR_CLOUD))
+
     def test_getdevicelog_follows_pages(self):
         c = self.start(
             TOKEN_REPLY,
