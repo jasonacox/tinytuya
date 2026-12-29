@@ -1,9 +1,13 @@
 # RELEASE NOTES
 
+## Unreleased
+
+### Bug fixes
+* **AtorchTemperatureControllerDevice**: `get_temp()`, `get_state()`, and `get_energy_consumption()` now accept and forward `status_data` so they do not issue extra `status()` queries, and return `None` when `status()` returns no DPS data. Via [#810](https://github.com/jasonacox/tinytuya/pull/810) by @mkranjcic.
+
 ## v1.22.1 - Connection & Device Fixes
 
 ### Bug fixes
-* **AtorchTemperatureControllerDevice**: `get_temp()`, `get_state()`, and `get_energy_consumption()` now accept and forward `status_data` so they do not issue extra `status()` queries, and return `None` when `status()` returns no DPS data.
 * **WiFiDualMeterDevice**: the `get_*()` methods now read the `status_data` passed to them instead of querying the device again. `print_all()` no longer sends an extra status query for every value it prints, and also prints the current calibration of channel B. Via [#802](https://github.com/jasonacox/tinytuya/pull/802) by @omarmohelal.
 * **XenonDevice**: `_send_receive()` now closes a dead socket when `_recv_all()` raises `ConnectionClosedError` (e.g., when a device closes an idle persistent connection) instead of looping on the closed socket, while keeping the existing `DecodeError` retry path for corrupt frames. Via [#797](https://github.com/jasonacox/tinytuya/pull/797) by @mkranjcic.
 * **BulbDevice**: `set_scene()` no longer raises `KeyError` on Type A bulbs, where the scene number is part of the mode DP. Via [#794](https://github.com/jasonacox/tinytuya/pull/794) by @omarmohelal.
