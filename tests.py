@@ -2716,6 +2716,56 @@ class TestScannerRobustness(unittest.TestCase):
         sent = mh.unpack_message(dev.sock.sendall.call_args.args[0], no_retcode=True)
         self.assertEqual((sent.cmd, dev.send_queue, dev.read), (tinytuya.DP_QUERY, [], True))
 
+    def test_poll_device_read_data_coalesced_6699_frames(self):
+        # v3.5 devices can coalesce a null ACK and status reply into one recv()
+        from tinytuya import scanner
+        options = {'connect_timeout': 3, 'data_timeout': 3, 'termcolors': scanner.TermColors(*tinytuya.termcolor(False)),
+                   'verbose': False, 'retries': 2, 'tuyadevices': [], 'keylist': []}
+        info = {'ip': '192.0.2.10', 'id': self.DEV_ID, 'gwId': self.DEV_ID, 'key': LOCAL_KEY,
+                'version': 3.5, 'productKey': 'p', 'dps': {}}
+        with patch.object(scanner.socket, 'socket', return_value=MagicMock()):
+            dev = scanner.PollDevice('192.0.2.10', info, options, False)
+        dev.sock = MagicMock()
+        dev.device = tinytuya.OutletDevice(self.DEV_ID, '192.0.2.10', LOCAL_KEY, version=3.5)
+        key = dev.device.local_key
+        ack_frame = mh.pack_message(
+            mh.TuyaMessage(1, tinytuya.DP_QUERY, 0, b'', 0, True, mh.H.PREFIX_6699_VALUE, b'\x00' * 12),
+            hmac_key=key,
+        )
+        status_frame = mh.pack_message(
+            mh.TuyaMessage(2, tinytuya.DP_QUERY, 0, b'{"dps":{"1":true}}', 0, True, mh.H.PREFIX_6699_VALUE, b'\x01' * 12),
+            hmac_key=key,
+        )
+        dev.sock.recv.return_value = b'\x00\xff' + ack_frame + status_frame
+        dev.read_data()
+        self.assertTrue(dev.finished)
+        self.assertEqual(dev.deviceinfo['err'], '')
+        self.assertEqual(dev.deviceinfo['dps'], {'dps': {'1': True}})
+
+    def test_force_scan_read_data_coalesced_6699_frames(self):
+        # advancing by header.total_length avoids false prefix matches inside an earlier 0x6699 frame
+        from tinytuya import scanner
+        dev = self._force_scanned_device()
+        dev.deviceinfo['version'] = 3.5
+        dev.device.set_version(3.5)
+        dev.device.local_key = LOCAL_KEY.encode('latin1')
+        dev.step = scanner.FSCAN_FINAL_POLL
+        key = dev.device.local_key
+        ack_frame = mh.pack_message(
+            mh.TuyaMessage(1, tinytuya.DP_QUERY, 0, b'', 0, True, mh.H.PREFIX_6699_VALUE,
+                           tinytuya.PREFIX_6699_BIN + b'\x00' * 8),
+            hmac_key=key,
+        )
+        status_frame = mh.pack_message(
+            mh.TuyaMessage(2, tinytuya.DP_QUERY, 0, b'{"dps":{"1":true,"2":false,"3":10}}', 0, True,
+                           mh.H.PREFIX_6699_VALUE, b'\x01' * 12),
+            hmac_key=key,
+        )
+        dev.sock.recv.return_value = ack_frame + status_frame
+        dev.read_data()
+        self.assertTrue(dev.remove)
+        self.assertIn("Status: {'1': True, '2': False, '3': 10}", dev.message)
+
     def test_socket_error_times_out_the_device_not_the_scan(self):
         # e.g. a v3.4/3.5 device drops the connection during key negotiation
         from tinytuya import scanner
