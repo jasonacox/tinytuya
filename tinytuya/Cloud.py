@@ -405,6 +405,8 @@ class Cloud(object):
                         has_more = result[i]['has_more']
                 else:
                     our_result[i] = result[i]
+            # a garbled page has no 'success': do not keep the value from the page before it
+            our_result['success'] = result.get('success', False)
 
         our_result['fetches'] = fetches
         our_result['total'] = total
@@ -472,8 +474,9 @@ class Cloud(object):
                     else:
                         # merge 'result' keys
                         json_data[k] += json_run[k]
-                if not json_run.get('success', True):
+                if not json_run.get('success', False):
                     # keep this error: a later account would replace it
+                    json_data['success'] = False
                     break
         else:
             json_data = self._get_all_devices()
@@ -492,7 +495,11 @@ class Cloud(object):
                 # this also gets us the gateway_id for child devices
                 for uid in users.keys():
                     json_data2 = self._get_all_devices( uid=uid )
-                    if not isinstance(json_data2, dict):
+                    failed = not isinstance(json_data2, dict)
+                    if not failed and not json_data2.get('success', False):
+                        # the list is still good if it already has this user's local keys
+                        failed = any(dev.get('uid') == uid and not dev.get('local_key') for dev in json_data['result'])
+                    if failed:
                         return self.error or error_json(
                             ERR_CLOUD,
                             "Unable to get device list"
@@ -501,7 +508,7 @@ class Cloud(object):
 
         if verbose:
             return json_data
-        elif not json_data or 'result' not in json_data or not json_data.get('success', True):
+        elif not json_data or 'result' not in json_data or not json_data.get('success', False):
             return self.error or error_json(
                 ERR_CLOUD,
                 "Unable to get device list"
