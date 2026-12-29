@@ -657,13 +657,14 @@ class Cloud(object):
         response_dict = self._tuyaplatform(uri, ver='v1.1')
 
         if not response_dict or not response_dict.get('success'):
+            code = response_dict.get('code', -1) if response_dict else -1
             msg = response_dict.get('msg', 'Unknown Error') if response_dict else 'no response'
             log.debug(
-                "Error from Tuya Cloud: %r", msg,
+                "Error from Tuya Cloud: Code %r: %r", code, msg,
             )
             return error_json(
                 ERR_CLOUD,
-                "Error from Tuya Cloud: %r" % msg
+                "Error from Tuya Cloud: Code %r: %r" % (code, msg)
             )
         return response_dict
 
@@ -911,7 +912,15 @@ class Cloud(object):
                         self._build_mapping( result['functions'], dps )
                     self.mappings[productid] = dps
                     log.debug( 'Downloaded mapping for device %r: %r', deviceid, dps)
-                elif ('code' in result and result['code'] == 2009) or ('msg' in result and result['msg'] == 'not support this device'):
+                elif (
+                    isinstance(result, dict)
+                    and (
+                        result.get('code') == 2009
+                        or result.get('msg') == 'not support this device'
+                        or 'Code 2009:' in str(result.get('Payload', ''))
+                        or 'not support this device' in str(result.get('Payload', ''))
+                    )
+                ):
                     # this device does not have any DPs!
                     self.mappings[productid] = {}
 
