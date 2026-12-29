@@ -1,5 +1,10 @@
 # RELEASE NOTES
 
+## Unreleased
+
+### Bug fixes
+* **ThermostatDevice**: an empty sensor list (DP 122 or 125 to 128) in a response no longer raises `TypeError`, so `status()` and `receive()` still update the other values. Via [#813](https://github.com/jasonacox/tinytuya/pull/813) by @socaseinpoint.
+
 ## v1.22.1 - Connection & Device Fixes
 
 ### Bug fixes

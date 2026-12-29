@@ -931,7 +931,7 @@ class ThermostatSensorList(object):
         if( len(sensordata_list) < 1 ):
             self.stated_count = self.actual_count = 0
             self.sensors = [ ]
-            return
+            return changed
 
         lenmod = len(sensordata_list) % 52
 
