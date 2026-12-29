@@ -1,6 +1,6 @@
 # RELEASE NOTES
 
-## Unreleased
+## v1.22.1 - Connection & Device Fixes
 
 ### Bug fixes
 * **IRRemoteControlDevice & RFRemoteControlDevice**: `receive_button()` and `rf_receive_button()` now set the socket timeout to the remaining wait time instead of always clamping it to 1 second.
@@ -14,9 +14,15 @@
 * **Scanner**: sockets are now closed when a scan fails to bind a port, ends early or is interrupted. Via [#799](https://github.com/jasonacox/tinytuya/pull/799) by @mkranjcic.
 * **RFRemoteControlDevice**: `rf_send_key()` now sends every key of a list or tuple. Each one was stored as `key1`, so only the last was sent. Via [#795](https://github.com/jasonacox/tinytuya/pull/795) by @omarmohelal.
 * **Monitor**: close orphaned sockets when a device is removed or replaced mid-reconnect, and re-queue a replacement device with the same ID if it disconnects before the stale attempt finishes. `add()` now waits for a reconnect that is still running on the same device object, so the two no longer close each other's socket or mix up session keys. Via [#798](https://github.com/jasonacox/tinytuya/pull/798) by @mkranjcic.
-* **Persistent connections**: the first command after a device closed an idle connection is no longer lost. With `nowait=True` it returned as if sent, and when the device had pushed a last status before closing, that old status came back as the reply. A closed connection is now replaced before sending, and anything unread on it is dropped. On Windows and macOS a close behind an unread status is still not noticed. For [#559](https://github.com/jasonacox/tinytuya/issues/559) (analysis by @csch10).
+* **Persistent connections**: the first command after a device closed an idle connection is no longer lost. With `nowait=True` it returned as if sent, and when the device had pushed a last status before closing, that old status came back as the reply. A closed connection is now replaced before sending, and anything unread on it is dropped. On Windows and macOS a close behind an unread status is still not noticed. For [#559](https://github.com/jasonacox/tinytuya/issues/559) (analysis by @csch10). Via [#804](https://github.com/jasonacox/tinytuya/pull/804) by @massari90.
 * **SoriaInverterDevice**: `get_full_report()` now reports a zero reading as `0` instead of `None`, for example DC volts and amps while the panels produce nothing. `None` still means the value was not in the report. Via [#803](https://github.com/jasonacox/tinytuya/pull/803) by @omarmohelal.
 * **ThermostatDevice**: `schedule.setPeriod()` no longer raises `TypeError` when an unused period is filled using a period name or a time such as `'8:30'`, and `period['heatto'] = 18` no longer raises `IndexError`. Via [#805](https://github.com/jasonacox/tinytuya/pull/805) by @omarmohelal.
+
+### Documentation
+* **Zigbee metering**: how to get fresh power, voltage and current readings from Zigbee sub-devices behind a gateway. Via [#791](https://github.com/jasonacox/tinytuya/pull/791) by @dnepromell.
+* **`status()`**: explains when it returns `None`, and that this does not mean success. Via [#793](https://github.com/jasonacox/tinytuya/pull/793).
+* **IR codes**: the README links the community IR code library by @acturcato. Via [#787](https://github.com/jasonacox/tinytuya/pull/787).
+* **Reviews**: `AGENTS.md` requires a critical review before each merge. Via [#790](https://github.com/jasonacox/tinytuya/pull/790).
 
 ## v1.22.0 - Clean Socket Shutdown & Preserved Spaces
 
