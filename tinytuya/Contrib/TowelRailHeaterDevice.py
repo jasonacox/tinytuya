@@ -1,3 +1,5 @@
+import math
+
 from tinytuya.core import Device
 
 """
@@ -89,10 +91,11 @@ class TowelRailHeaterDevice(Device):
 
     def set_target_temperature(self, t):
         def is_float(f):
+            if isinstance(f, bool):
+                return False
             try:
-                float(f)
-                return True
-            except ValueError:
+                return math.isfinite(float(f))
+            except (ValueError, TypeError):
                 return False
 
         # non numeric values can confuse the unit
