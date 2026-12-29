@@ -3,7 +3,12 @@
 ## Unreleased
 
 ### Bug fixes
-* **Cloud**: a missing region now raises `TypeError('Tuya Cloud region required')` instead of `AttributeError`. When a Tuya Cloud reply is lost, `getdevices()` returns an error instead of crashing or returning a short list, and the MAC address lookup no longer raises. Via [#807](https://github.com/jasonacox/tinytuya/pull/807) by @mkranjcic.
+* **Cloud**: a missing region now raises `TypeError('Tuya Cloud region required')` instead of `AttributeError`. When Tuya Cloud denies a device list request or its reply is lost, `getdevices()` returns an error instead of crashing or returning a short list, and the MAC address lookup no longer raises. Via [#807](https://github.com/jasonacox/tinytuya/pull/807) by @mkranjcic.
+* **Protocol v3.5**: a frame too short to hold a return code now raises `DecodeError` and is skipped, so a good reply behind it is still read. It raised `struct.error`, which dropped the connection and sent the command again. Decrypting empty data now raises `ValueError` with every crypto library. Via [#811](https://github.com/jasonacox/tinytuya/pull/811) by @mkranjcic.
+* **IRRemoteControlDevice & RFRemoteControlDevice**: `receive_button()` and `rf_receive_button()` now wait up to the device's socket timeout at a time instead of always 1 second, so they reconnect less often while waiting for a button. Via [#808](https://github.com/jasonacox/tinytuya/pull/808) by @mkranjcic.
+* **ThermostatDevice**: an empty sensor list (DP 122 or 125 to 128) in a response no longer raises `TypeError`, so `status()` and `receive()` still update the other values. Via [#813](https://github.com/jasonacox/tinytuya/pull/813) by @socaseinpoint.
+* **ThermostatDevice**: `setValue()` and `setValues()` no longer raise `TypeError` when `parseValue()` returns `False` for an unknown or invalid key; `setValue()` returns `False`, and `setValues()` validates all keys first and returns `False` without sending or queuing partial updates if any key is invalid or the dictionary is empty. Via [#809](https://github.com/jasonacox/tinytuya/pull/809) by @mkranjcic.
+* **AtorchTemperatureControllerDevice**: `get_temp()`, `get_state()`, and `get_energy_consumption()` now accept and forward `status_data` so they do not issue extra `status()` queries, and all getters return `None` when the data does not include the value, such as after an error or in a partial update. Via [#810](https://github.com/jasonacox/tinytuya/pull/810) by @mkranjcic.
 
 ## v1.22.1 - Connection & Device Fixes
 

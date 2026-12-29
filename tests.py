@@ -24,6 +24,7 @@ from tinytuya.Contrib.ThermostatDevice import ThermostatDevice
 from tinytuya.Contrib.SoriaInverterDevice import SoriaInverterDevice
 from tinytuya.Contrib.RFRemoteControlDevice import RFRemoteControlDevice
 from tinytuya.Contrib.IRRemoteControlDevice import IRRemoteControlDevice
+from tinytuya.Contrib.AtorchTemperatureControllerDevice import AtorchTemperatureControllerDevice
 from tinytuya.Contrib.WiFiDualMeterDevice import WiFiDualMeterDevice
 from tinytuya.core import message_helper as mh
 from tinytuya.core.exceptions import DecodeError
@@ -504,6 +505,110 @@ class TestRFRemoteControlDevice(unittest.TestCase):
                 self.assertEqual(payloads[0], payloads[1])
                 self.assertNotIn(b' ', payloads[1])
 
+    def test_ir_receive_button_sets_remaining_socket_timeout(self):
+        d = IRRemoteControlDevice('DEVICE_ID_HERE', 'IP_ADDRESS_HERE', LOCAL_KEY, version=3.3, control_type=1)
+        d.set_socketTimeout(7)
+        d.study_start = MagicMock()
+        d.study_end = MagicMock()
+
+        now = [1000.0]
+
+        def fake_send_receive(_):
+            now[0] += 9.7 if now[0] == 1000.0 else 0.4
+            return None
+
+        import importlib
+        ir_mod = importlib.import_module('tinytuya.Contrib.IRRemoteControlDevice')
+        d._send_receive = MagicMock(side_effect=fake_send_receive)
+        with patch.object(ir_mod.time, 'time', side_effect=lambda: now[0]), \
+             patch.object(d, 'set_socketTimeout', wraps=d.set_socketTimeout) as mock_set_timeout:
+            result = d.receive_button(timeout=10)
+
+        self.assertIsNone(result)
+        self.assertEqual([c[0][0] for c in mock_set_timeout.call_args_list], [7, 1, 7])
+        self.assertEqual(d.connection_timeout, 7)
+
+    def test_rf_receive_button_sets_remaining_socket_timeout(self):
+        d = build_mock_rf()
+        d.set_socketTimeout(7)
+        d.rf_study_start = MagicMock()
+        d.rf_study_end = MagicMock()
+        d.set_socketPersistent = MagicMock()
+
+        now = [1000.0]
+
+        def fake_send_receive(_):
+            now[0] += 9.7 if now[0] == 1000.0 else 0.4
+            return None
+
+        import importlib
+        rf_mod = importlib.import_module('tinytuya.Contrib.RFRemoteControlDevice')
+        d._send_receive = MagicMock(side_effect=fake_send_receive)
+        with patch.object(rf_mod.time, 'time', side_effect=lambda: now[0]), \
+             patch.object(d, 'set_socketTimeout', wraps=d.set_socketTimeout) as mock_set_timeout:
+            result = d.rf_receive_button(timeout=10)
+
+        self.assertIsNone(result)
+        self.assertEqual([c[0][0] for c in mock_set_timeout.call_args_list], [7, 1, 7])
+        self.assertEqual(d.connection_timeout, 7)
+
+    def test_ir_receive_button_handles_none_socket_timeout(self):
+        d = IRRemoteControlDevice('DEVICE_ID_HERE', 'IP_ADDRESS_HERE', LOCAL_KEY, version=3.3, control_type=1)
+        d.set_socketTimeout(None)
+        d.study_start = MagicMock()
+        d.study_end = MagicMock()
+
+        now = [1000.0]
+
+        def fake_send_receive(_):
+            now[0] += 9.7 if now[0] == 1000.0 else 0.4
+            return None
+
+        import importlib
+        ir_mod = importlib.import_module('tinytuya.Contrib.IRRemoteControlDevice')
+        d._send_receive = MagicMock(side_effect=fake_send_receive)
+        with patch.object(ir_mod.time, 'time', side_effect=lambda: now[0]), \
+             patch.object(d, 'set_socketTimeout', wraps=d.set_socketTimeout) as mock_set_timeout:
+            result = d.receive_button(timeout=10)
+
+        self.assertIsNone(result)
+        self.assertEqual([c[0][0] for c in mock_set_timeout.call_args_list], [10, 1, None])
+        self.assertIsNone(d.connection_timeout)
+
+    def test_rf_receive_button_handles_none_socket_timeout(self):
+        d = build_mock_rf()
+        d.set_socketTimeout(None)
+        d.rf_study_start = MagicMock()
+        d.rf_study_end = MagicMock()
+        d.set_socketPersistent = MagicMock()
+
+        now = [1000.0]
+
+        def fake_send_receive(_):
+            now[0] += 9.7 if now[0] == 1000.0 else 0.4
+            return None
+
+        import importlib
+        rf_mod = importlib.import_module('tinytuya.Contrib.RFRemoteControlDevice')
+        d._send_receive = MagicMock(side_effect=fake_send_receive)
+        with patch.object(rf_mod.time, 'time', side_effect=lambda: now[0]), \
+             patch.object(d, 'set_socketTimeout', wraps=d.set_socketTimeout) as mock_set_timeout:
+            result = d.rf_receive_button(timeout=10)
+
+        self.assertIsNone(result)
+        self.assertEqual([c[0][0] for c in mock_set_timeout.call_args_list], [10, 1, None])
+        self.assertIsNone(d.connection_timeout)
+
+
+class TestThermostatSensorList(unittest.TestCase):
+    def test_empty_sensor_list_does_not_break_the_response(self):
+        d = ThermostatDevice('DEVICE_ID_HERE', 'IP_ADDRESS_HERE', LOCAL_KEY)
+
+        result = d._process_response({'dps': {'2': 'cool', '122': ''}})
+
+        self.assertEqual(result['changed_sensors'], [])
+        self.assertEqual(d.mode, 'cool')
+
 
 class TestThermostatSchedule(unittest.TestCase):
     def test_set_period_by_name_on_unused_period(self):
@@ -522,6 +627,92 @@ class TestThermostatSchedule(unittest.TestCase):
         schedule['monday']['wake']['heatto'] = 18.0
 
         self.assertEqual(schedule['monday']['wake'].heatto, 18.0)
+
+
+class TestThermostatDevice(unittest.TestCase):
+    def _make_device(self):
+        return ThermostatDevice('0123456789abcdef', '192.0.2.10', 'abcdefghijklmnop')
+
+    def test_set_value_unknown_key_returns_false(self):
+        dev = self._make_device()
+        dev.set_value = MagicMock()
+
+        self.assertIs(dev.setValue('nonexistent_key', 1), False)
+        dev.set_value.assert_not_called()
+        self.assertEqual(dev.delayed_updates, {})
+
+        dev.delayUpdates()
+        self.assertIs(dev.setValue('nonexistent_key', 1), False)
+        self.assertEqual(dev.delayed_updates, {})
+
+    def test_set_value_valid_key(self):
+        dev = self._make_device()
+        dev.set_value = MagicMock(return_value=b'ok')
+
+        res = dev.setValue('mode', 'cool')
+        self.assertEqual(res, b'ok')
+        dev.set_value.assert_called_once_with('2', 'cool', nowait=True)
+
+    def test_set_values_unknown_keys_returns_false(self):
+        dev = self._make_device()
+        dev.generate_payload = MagicMock()
+        dev.send = MagicMock()
+
+        self.assertIs(dev.setValues({'nonexistent_key': 1}), False)
+        dev.generate_payload.assert_not_called()
+        dev.send.assert_not_called()
+
+        dev.delayUpdates()
+        self.assertIs(dev.setValues({'nonexistent_key': 1}), False)
+        self.assertEqual(dev.delayed_updates, {})
+
+    def test_set_values_partial_invalid_returns_false(self):
+        dev = self._make_device()
+        dev.generate_payload = MagicMock(return_value=b'payload')
+        dev.send = MagicMock(return_value=b'ack')
+
+        self.assertIs(dev.setValues({'mode': 'heat', 'nonexistent_key': 1}), False)
+        dev.generate_payload.assert_not_called()
+        dev.send.assert_not_called()
+        self.assertEqual(dev.delayed_updates, {})
+
+        dev.delayUpdates()
+        dev.setValue('mode', 'cool')
+        self.assertIs(dev.setValues({'mode': 'heat', 'nonexistent_key': 1}), False)
+        self.assertEqual(dev.delayed_updates, {'2': 'cool'})
+        dev.generate_payload.assert_not_called()
+        dev.send.assert_not_called()
+
+    def test_set_values_before_status_returns_false(self):
+        dev = self._make_device()
+        dev.generate_payload = MagicMock(return_value=b'payload')
+        dev.send = MagicMock(return_value=b'ack')
+
+        self.assertIs(dev.setValues({'mode': 'heat', 'heating_setpoint_c': 20}), False)
+        dev.generate_payload.assert_not_called()
+        dev.send.assert_not_called()
+        self.assertEqual(dev.delayed_updates, {})
+
+        dev.delayUpdates()
+        self.assertIs(dev.setValues({'mode': 'heat', 'heating_setpoint_c': 20}), False)
+        dev.generate_payload.assert_not_called()
+        dev.send.assert_not_called()
+        self.assertEqual(dev.delayed_updates, {})
+
+    def test_set_values_empty_returns_false_and_valid_sends(self):
+        dev = self._make_device()
+        dev.generate_payload = MagicMock(return_value=b'payload')
+        dev.send = MagicMock(return_value=b'ack')
+
+        self.assertIs(dev.setValues({}), False)
+        dev.generate_payload.assert_not_called()
+        dev.send.assert_not_called()
+
+        res = dev.setValues({'mode': 'heat'})
+        self.assertEqual(res, b'ack')
+        dev.generate_payload.assert_called_once_with(tinytuya.CONTROL, {'2': 'heat'})
+        dev.send.assert_called_once_with(b'payload')
+        self.assertEqual(dev.delayed_updates, {})
 
 
 class TestIRHeadKey(unittest.TestCase):
@@ -707,6 +898,118 @@ class TestWiFiDualMeterStatusData(unittest.TestCase):
         d.status.assert_called_once_with()
         printed = {next(iter(c.args[0])) for c in out.call_args_list}
         self.assertEqual(printed, {v['name'] + '_raw' for v in d.dps_data.values()})
+
+
+class TestAtorchTemperatureControllerStatusData(unittest.TestCase):
+    SAMPLE_DPS = {
+        'dps': {
+            '101': 'socket',
+            '102': 235,
+            '103': True,
+            '108': 150,
+            '109': 3450,
+            '110': 23010,
+            '111': 42,
+            '118': 'C',
+        }
+    }
+
+    def _device(self, status_return=None):
+        d = AtorchTemperatureControllerDevice('DEVICE_ID_HERE', 'IP_ADDRESS_HERE', LOCAL_KEY, version=3.3)
+        d.status = MagicMock(return_value=status_return if status_return is not None else self.SAMPLE_DPS)
+        return d
+
+    def test_get_temp_with_status_data_does_not_call_status(self):
+        d = self._device()
+        res = d.get_temp(self.SAMPLE_DPS)
+        self.assertEqual(res, {'cur_temp_raw': 23.5, 'cur_temp_fmt': '23.5 C'})
+        d.status.assert_not_called()
+
+    def test_get_temp_without_status_data_calls_status_once(self):
+        d = self._device()
+        res = d.get_temp()
+        self.assertEqual(res, {'cur_temp_raw': 23.5, 'cur_temp_fmt': '23.5 C'})
+        d.status.assert_called_once_with()
+
+    def test_get_state_with_status_data_does_not_call_status(self):
+        d = self._device()
+        res = d.get_state(self.SAMPLE_DPS)
+        self.assertEqual(res, {'mode': 'socket', 'status': 'on'})
+        d.status.assert_not_called()
+
+    def test_get_state_without_status_data_calls_status_once(self):
+        d = self._device()
+        res = d.get_state()
+        self.assertEqual(res, {'mode': 'socket', 'status': 'on'})
+        d.status.assert_called_once_with()
+
+    def test_get_energy_consumption_with_status_data_does_not_call_status(self):
+        d = self._device()
+        res = d.get_energy_consumption(self.SAMPLE_DPS)
+        self.assertEqual(res, {
+            'current_raw': 150, 'current_fmt': '150 mA',
+            'power_raw': 34.5, 'power_fmt': '34.5 W',
+            'voltage_raw': 230.1, 'voltage_fmt': '230.1 V',
+        })
+        d.status.assert_not_called()
+
+    def test_get_energy_consumption_without_status_data_calls_status_once(self):
+        d = self._device()
+        res = d.get_energy_consumption()
+        self.assertEqual(res, {
+            'current_raw': 150, 'current_fmt': '150 mA',
+            'power_raw': 34.5, 'power_fmt': '34.5 W',
+            'voltage_raw': 230.1, 'voltage_fmt': '230.1 V',
+        })
+        d.status.assert_called_once_with()
+
+    def test_individual_getters_with_status_data_do_not_call_status(self):
+        d = self._device()
+        self.assertEqual(d.get_current(self.SAMPLE_DPS), {'current_raw': 150, 'current_fmt': '150 mA'})
+        self.assertEqual(d.get_power(self.SAMPLE_DPS), {'power_raw': 34.5, 'power_fmt': '34.5 W'})
+        self.assertEqual(d.get_total_power(self.SAMPLE_DPS), {'total_power_raw': 42, 'total_power_fmt': '42 W'})
+        self.assertEqual(d.get_voltage(self.SAMPLE_DPS), {'voltage_raw': 230.1, 'voltage_fmt': '230.1 V'})
+        self.assertEqual(d.get_temp_unit(self.SAMPLE_DPS), 'C')
+        d.status.assert_not_called()
+
+    def test_getters_return_none_on_missing_dps_without_extra_status_calls(self):
+        getters = (
+            'get_energy_consumption', 'get_current', 'get_power', 'get_total_power',
+            'get_voltage', 'get_temp_unit', 'get_temp', 'get_state',
+        )
+        for bad_reply in (None, {'Error': 'Network Error', 'Err': '901', 'Payload': None}):
+            d = self._device()
+            d.status = MagicMock(return_value=bad_reply)
+            for name in getters:
+                d.status.reset_mock()
+                self.assertIsNone(getattr(d, name)())
+                d.status.assert_called_once_with()
+
+    def test_getters_return_none_for_values_a_partial_update_does_not_include(self):
+        # devices push updates that hold only the changed values
+        values = {
+            '101': ('get_state',), '108': ('get_current', 'get_energy_consumption'),
+            '109': ('get_power', 'get_energy_consumption'), '110': ('get_voltage', 'get_energy_consumption'),
+            '111': ('get_total_power',), '118': ('get_temp_unit',), '103': (),
+        }
+        getters = {name for names in values.values() for name in names} | {'get_temp'}
+        d = self._device()
+        for dp, present in values.items():
+            update = {'dps': {dp: self.SAMPLE_DPS['dps'][dp]}}
+            for name in sorted(getters):
+                with self.subTest(dp=dp, getter=name):
+                    self.assertEqual(getattr(d, name)(update) is not None, name in present)
+        d.status.assert_not_called()
+        self.assertEqual(d.get_state({'dps': {'101': 'socket'}}), {'mode': 'socket'})
+        self.assertEqual(d.get_energy_consumption({'dps': {'108': 0}}), {'current_raw': 0, 'current_fmt': '0 mA'})
+
+    def test_get_temp_queries_the_unit_when_a_partial_update_does_not_include_it(self):
+        d = self._device()
+        self.assertEqual(d.get_temp({'dps': {'102': 235}}), {'cur_temp_raw': 23.5, 'cur_temp_fmt': '23.5 C'})
+        d.status.assert_called_once_with()
+        d = self._device({'dps': {'102': 235}})
+        self.assertEqual(d.get_temp(), {'cur_temp_raw': 23.5, 'cur_temp_fmt': '23.5'})
+        d.status.assert_called_once_with()
 
 
 class TestDeviceLogContext(unittest.TestCase):
@@ -1090,6 +1393,37 @@ class TestSessionCrypto(unittest.TestCase):
         d.local_key = key
         with self.assertRaises(DecodeError):
             d._receive()
+
+    def test_unpack_6699_short_payload_raises_decode_error(self):
+        key = LOCAL_KEY.encode('latin1')
+        # header.length=20 (0 bytes after 12-byte IV) and 31 (3 bytes after 12-byte IV)
+        for length in (20, 31):
+            frame = (
+                struct.pack(mh.H.MESSAGE_HEADER_FMT_6699, mh.H.PREFIX_6699_VALUE, 0, 1, 8, length)
+                + b'\x00' * (length - 16)
+                + b'\x00' * 16
+                + mh.H.SUFFIX_6699_BIN
+            )
+            with self.assertRaises(DecodeError):
+                mh.unpack_message(frame, hmac_key=key)
+
+        cipher = mh.AESCipher(key)
+        if cipher.CRYPTOLIB_HAS_GCM:
+            # Valid GCM frame with 2-byte plaintext (< 4-byte retcode) must also raise DecodeError
+            short_valid = mh.pack_message(
+                mh.TuyaMessage(1, 16, None, b'ab', 0, True, mh.H.PREFIX_6699_VALUE, b'\x00' * 12),
+                hmac_key=key,
+            )
+            with self.assertRaises(DecodeError):
+                mh.unpack_message(short_valid, hmac_key=key)
+
+    def test_unpad_empty_raises_value_error(self):
+        from tinytuya.core.crypto_helper import _AESCipher_Base
+        with self.assertRaises(ValueError):
+            _AESCipher_Base._unpad(b'')
+        cipher = mh.AESCipher(LOCAL_KEY.encode('latin1'))
+        with self.assertRaises(ValueError):
+            cipher.decrypt(b'', use_base64=False, verify_padding=True)
 
 
 import socket as _socket_mod

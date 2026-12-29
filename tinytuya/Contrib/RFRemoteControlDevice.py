@@ -132,8 +132,10 @@ class RFRemoteControlDevice(IRRemoteControlDevice):
         self.set_socketPersistent( True )
         try:
             while end_at_time > time.time():
-                timeo = round(time.time() - end_at_time)
-                if timeo < 1: timeo = 1
+                timeo = round(end_at_time - time.time())
+                if old_timeout is not None:
+                    timeo = min(timeo, old_timeout)
+                timeo = max(1, timeo)
                 self.set_socketTimeout(timeo)
 
                 log.debug("Waiting for button...")
