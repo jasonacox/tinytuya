@@ -505,6 +505,16 @@ class TestRFRemoteControlDevice(unittest.TestCase):
                 self.assertNotIn(b' ', payloads[1])
 
 
+class TestThermostatSensorList(unittest.TestCase):
+    def test_empty_sensor_list_does_not_break_the_response(self):
+        d = ThermostatDevice('DEVICE_ID_HERE', 'IP_ADDRESS_HERE', LOCAL_KEY)
+
+        result = d._process_response({'dps': {'2': 'cool', '122': ''}})
+
+        self.assertEqual(result['changed_sensors'], [])
+        self.assertEqual(d.mode, 'cool')
+
+
 class TestThermostatSchedule(unittest.TestCase):
     def test_set_period_by_name_on_unused_period(self):
         schedule = ThermostatDevice.ThermostatSchedule(None, '118')
