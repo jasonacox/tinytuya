@@ -3,7 +3,7 @@
 ## Unreleased
 
 ### Bug fixes
-* **ThermostatDevice**: `setValue()` and `setValues()` no longer raise `TypeError` when `parseValue()` returns `False` for an unknown or invalid key; `setValue()` returns `False` and `setValues()` skips invalid keys (returning `False` without sending if no valid updates remain).
+* **ThermostatDevice**: `setValue()` and `setValues()` no longer raise `TypeError` when `parseValue()` returns `False` for an unknown or invalid key; `setValue()` returns `False`, and `setValues()` validates all keys first and returns `False` without sending or queuing partial updates if any key is invalid or the dictionary is empty.
 * **WiFiDualMeterDevice**: the `get_*()` methods now read the `status_data` passed to them instead of querying the device again. `print_all()` no longer sends an extra status query for every value it prints, and also prints the current calibration of channel B. Via [#802](https://github.com/jasonacox/tinytuya/pull/802) by @omarmohelal.
 * **XenonDevice**: `_send_receive()` now closes a dead socket when `_recv_all()` raises `ConnectionClosedError` (e.g., when a device closes an idle persistent connection) instead of looping on the closed socket, while keeping the existing `DecodeError` retry path for corrupt frames. Via [#797](https://github.com/jasonacox/tinytuya/pull/797) by @mkranjcic.
 * **BulbDevice**: `set_scene()` no longer raises `KeyError` on Type A bulbs, where the scene number is part of the mode DP. Via [#794](https://github.com/jasonacox/tinytuya/pull/794) by @omarmohelal.

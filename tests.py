@@ -561,12 +561,49 @@ class TestThermostatDevice(unittest.TestCase):
         self.assertIs(dev.setValues({'nonexistent_key': 1}), False)
         self.assertEqual(dev.delayed_updates, {})
 
-    def test_set_values_skips_unknown_and_sends_valid(self):
+    def test_set_values_partial_invalid_returns_false(self):
         dev = self._make_device()
         dev.generate_payload = MagicMock(return_value=b'payload')
         dev.send = MagicMock(return_value=b'ack')
 
-        res = dev.setValues({'nonexistent_key': 1, 'mode': 'heat'})
+        self.assertIs(dev.setValues({'mode': 'heat', 'nonexistent_key': 1}), False)
+        dev.generate_payload.assert_not_called()
+        dev.send.assert_not_called()
+        self.assertEqual(dev.delayed_updates, {})
+
+        dev.delayUpdates()
+        dev.setValue('mode', 'cool')
+        self.assertIs(dev.setValues({'mode': 'heat', 'nonexistent_key': 1}), False)
+        self.assertEqual(dev.delayed_updates, {'2': 'cool'})
+        dev.generate_payload.assert_not_called()
+        dev.send.assert_not_called()
+
+    def test_set_values_before_status_returns_false(self):
+        dev = self._make_device()
+        dev.generate_payload = MagicMock(return_value=b'payload')
+        dev.send = MagicMock(return_value=b'ack')
+
+        self.assertIs(dev.setValues({'mode': 'heat', 'heating_setpoint_c': 20}), False)
+        dev.generate_payload.assert_not_called()
+        dev.send.assert_not_called()
+        self.assertEqual(dev.delayed_updates, {})
+
+        dev.delayUpdates()
+        self.assertIs(dev.setValues({'mode': 'heat', 'heating_setpoint_c': 20}), False)
+        dev.generate_payload.assert_not_called()
+        dev.send.assert_not_called()
+        self.assertEqual(dev.delayed_updates, {})
+
+    def test_set_values_empty_returns_false_and_valid_sends(self):
+        dev = self._make_device()
+        dev.generate_payload = MagicMock(return_value=b'payload')
+        dev.send = MagicMock(return_value=b'ack')
+
+        self.assertIs(dev.setValues({}), False)
+        dev.generate_payload.assert_not_called()
+        dev.send.assert_not_called()
+
+        res = dev.setValues({'mode': 'heat'})
         self.assertEqual(res, b'ack')
         dev.generate_payload.assert_called_once_with(tinytuya.CONTROL, {'2': 'heat'})
         dev.send.assert_called_once_with(b'payload')

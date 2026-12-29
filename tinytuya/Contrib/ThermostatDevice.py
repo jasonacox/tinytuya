@@ -351,7 +351,7 @@ class ThermostatDevice(Device):
 
     def setValue( self, key, val ):
         parsed = self.parseValue( key, val )
-        if not parsed or not isinstance(parsed, tuple):
+        if not parsed:
             return False
         dps, val = parsed
 
@@ -362,15 +362,18 @@ class ThermostatDevice(Device):
         return True
 
     def setValues( self, val_dict ):
+        updates = {}
         for key in val_dict:
             parsed = self.parseValue( key, val_dict[key] )
-            if not parsed or not isinstance(parsed, tuple):
-                continue
+            if not parsed:
+                return False
             dps, val = parsed
-            self.delayed_updates[dps] = val
+            updates[dps] = val
 
-        if not self.delayed_updates:
+        if not updates:
             return False
+
+        self.delayed_updates.update(updates)
 
         if not self.delay_updates:
             payload = self.generate_payload(CONTROL, self.delayed_updates)
