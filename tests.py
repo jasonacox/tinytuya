@@ -483,6 +483,26 @@ class TestRFRemoteControlDevice(unittest.TestCase):
         self.assertIn('key1', payload)
         self.assertIn('ver', payload['key1'], "key1 missing 'ver'")
 
+    def test_rf_send_command_default_data_does_not_leak_between_calls(self):
+        d = build_mock_rf()
+
+        d.send_command('rf_study')
+        d.send_command('send_cmd')
+
+        payload = json.loads(d.set_value.call_args[0][1])
+        self.assertNotIn('rf_type', payload)
+        self.assertNotIn('freq', payload)
+        self.assertNotIn('ver', payload)
+        self.assertEqual(payload, {'control': 'send_cmd'})
+
+    def test_rf_send_command_does_not_mutate_caller_dict(self):
+        d = build_mock_rf()
+        caller_dict = {'freq': '433'}
+
+        d.send_command('rf_study', caller_dict)
+
+        self.assertEqual(caller_dict, {'freq': '433'})
+
     def test_ir_rf_sends_same_bytes_with_preserve_spaces(self):
         # IR/RF sends put a nested JSON string in a DP value; it must be compact on
         # its own, not only because the default space-strip happened to compact it

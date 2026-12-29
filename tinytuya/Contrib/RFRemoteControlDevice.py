@@ -67,7 +67,8 @@ from .IRRemoteControlDevice import IRRemoteControlDevice
 
 # extends IRRemoteControlDevice
 class RFRemoteControlDevice(IRRemoteControlDevice):
-    def send_command( self, mode, data={} ):
+    def send_command( self, mode, data=None ):
+        data = {} if data is None else dict(data)
         if( mode in ('rf_study', 'rfstudy_exit', 'rfstudy_send', 'rf_shortstudy', 'rfshortstudy_exit') ):
             if 'rf_type' not in data or not data['rf_type']:
                 data['rf_type'] = 'sub_2g'
