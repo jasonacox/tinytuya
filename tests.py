@@ -2154,6 +2154,49 @@ class TestConfiguredDeviceScanner(unittest.TestCase):
                 runpy.run_module('tinytuya', run_name='__main__')
                 self.assertIs(run.call_args[1]['discover'], not bool(flag))
 
+    def test_wizard_handles_non_string_cloud_errors(self):
+        import io
+        import os
+        import tempfile
+        from contextlib import redirect_stdout
+        from tinytuya import wizard
+
+        creds = {
+            'apiKey': 'abcdefghijklmnop1234',
+            'apiSecret': '0123456789abcdef0123456789abcdef',
+            'apiRegion': 'us',
+            'apiDeviceID': '0123456789abcdef',
+        }
+        cases = (
+            ('cloud_error_payload_none', {'Error': 'Auth failed', 'Err': '913', 'Payload': None}, [], 'Check API Key and Secret', 'Auth failed', False),
+            ('cloud_error_payload_dict', {'Error': 'Err', 'Err': '913', 'Payload': {'code': 1010, 'msg': 'permission deny'}}, [], 'Check API Key and Secret', 'permission deny', True),
+            ('cloud_error_non_dict', 500, [], 'Check API Key and Secret', '500', False),
+            ('devices_payload_none', None, {'Error': 'Fetch failed', 'Err': '913', 'Payload': None}, 'Check DeviceID and Region', 'Fetch failed', False),
+            ('devices_payload_dict', None, {'Error': 'Err', 'Err': '913', 'Payload': {'code': 1010, 'msg': 'permission deny'}}, 'Check DeviceID and Region', 'permission deny', True),
+            ('devices_none', None, None, 'Check DeviceID and Region', 'Unknown Error', False),
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with patch.object(wizard, 'DEVICEFILE', os.path.join(tmpdir, 'devices.json')), \
+                    patch.object(wizard, 'CONFIGFILE', os.path.join(tmpdir, 'tinytuya.json')), \
+                    patch.object(wizard, 'SNAPSHOTFILE', os.path.join(tmpdir, 'snapshot.json')):
+                for name, cloud_err, devices_ret, expected_tail, expected_msg, expect_hint in cases:
+                    with self.subTest(case=name):
+                        mock_cloud = MagicMock()
+                        mock_cloud.error = cloud_err
+                        mock_cloud.getdevices.return_value = devices_ret
+                        out = io.StringIO()
+                        with patch.object(tinytuya, 'Cloud', return_value=mock_cloud), \
+                                redirect_stdout(out):
+                            wizard.wizard(color=False, assume_yes=True, credentials=creds)
+                        text = out.getvalue()
+                        self.assertIn('Error from Tuya server:', text)
+                        self.assertIn(expected_msg, text)
+                        self.assertIn(expected_tail, text)
+                        if expect_hint:
+                            self.assertIn('Hint:', text)
+                        else:
+                            self.assertNotIn('Hint:', text)
+
     def test_off_by_default_and_requires_poll(self):
         for kwargs in ({'poll_configured': False}, {'poll': False}):
             with self.subTest(**kwargs):

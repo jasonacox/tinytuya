@@ -57,6 +57,21 @@ DEFAULT_NETWORK = tinytuya.DEFAULT_NETWORK
 TCPTIMEOUT = tinytuya.TCPTIMEOUT    # Seconds to wait for socket open for scanning
 TCPPORT = tinytuya.TCPPORT          # Tuya TCP Local Port
 
+def _print_cloud_error(err_obj, hint_tail, bold, dim):
+    """Print a Tuya Cloud error dict or fallback value without raising TypeError."""
+    if isinstance(err_obj, dict):
+        err = err_obj.get('Payload')
+        if err is None:
+            err = err_obj.get('Error') or 'Unknown Error'
+    else:
+        err = err_obj if err_obj else 'Unknown Error'
+    err_str = str(err)
+    print('\n\n' + bold + 'Error from Tuya server: ' + dim + err_str)
+    if 'permission' in err_str.lower() or '1010' in err_str:
+        print(bold + 'Hint: ' + dim + 'This may indicate your Tuya IoT subscription has expired.')
+        print('      Visit https://iot.tuya.com to check and renew your IoT Core service.')
+    print(hint_tail)
+
 def wizard(color=True, retries=None, forcescan=False, nocloud=False, assume_yes=False, discover=True, credentials=None, skip_poll=None, poll_configured=False):
     """
     TinyTuya Setup Wizard Tuya based WiFi smart devices
@@ -188,12 +203,7 @@ def wizard(color=True, retries=None, forcescan=False, nocloud=False, assume_yes=
 
         # on auth error getdevices() will implode
         if cloud.error:
-            err = cloud.error['Payload'] if 'Payload' in cloud.error else 'Unknown Error'
-            print('\n\n' + bold + 'Error from Tuya server: ' + dim + err)
-            if 'permission' in str(err).lower() or '1010' in str(err):
-                print(bold + 'Hint: ' + dim + 'This may indicate your Tuya IoT subscription has expired.')
-                print('      Visit https://iot.tuya.com to check and renew your IoT Core service.')
-            print('Check API Key and Secret')
+            _print_cloud_error(cloud.error, 'Check API Key and Secret', bold, dim)
             return
 
         # Fetch the DP name mappings for all devices
@@ -206,13 +216,8 @@ def wizard(color=True, retries=None, forcescan=False, nocloud=False, assume_yes=
         # Get UID from sample Device ID
         tuyadevices = cloud.getdevices( False, oldlist=old_devices, include_map=include_map )
 
-        if type(tuyadevices) != list:
-            err = tuyadevices['Payload'] if 'Payload' in tuyadevices else 'Unknown Error'
-            print('\n\n' + bold + 'Error from Tuya server: ' + dim + err)
-            if 'permission' in str(err).lower() or '1010' in str(err):
-                print(bold + 'Hint: ' + dim + 'This may indicate your Tuya IoT subscription has expired.')
-                print('      Visit https://iot.tuya.com to check and renew your IoT Core service.')
-            print('Check DeviceID and Region')
+        if not isinstance(tuyadevices, list):
+            _print_cloud_error(tuyadevices, 'Check DeviceID and Region', bold, dim)
             return
 
     # The device list does not (always) tell us which device is the parent for a sub-device, so we need to try and figure it out
