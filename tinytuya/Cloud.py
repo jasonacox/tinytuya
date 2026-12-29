@@ -492,7 +492,7 @@ class Cloud(object):
                 # this also gets us the gateway_id for child devices
                 for uid in users.keys():
                     json_data2 = self._get_all_devices( uid=uid )
-                    if not isinstance(json_data2, dict) or not json_data2.get('success', True):
+                    if not isinstance(json_data2, dict):
                         return self.error or error_json(
                             ERR_CLOUD,
                             "Unable to get device list"

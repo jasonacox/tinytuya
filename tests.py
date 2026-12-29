@@ -4481,16 +4481,21 @@ class TestCloud(unittest.TestCase):
         self.assertEqual(raw['code'], 1106)
         self.assertEqual(raw['msg'], 'permission deny')
 
-    def test_getdevices_denied_uid_fetch(self):
-        c = self.start(
-            TOKEN_REPLY,
-            {'success': True, 'result': {'devices': [{'id': 'dev1', 'uid': 'u1'}], 'has_more': False, 'total': 1}},
-            {'success': False, 'code': 1106, 'msg': 'permission deny'},
-        )
-        c.use_old_device_list = False
-        result = c.getdevices()
-        self.assertIsInstance(result, dict)
-        self.assertEqual(result['Err'], str(tinytuya.ERR_CLOUD))
+    def test_getdevices_keeps_list_when_uid_fetch_is_denied(self):
+        # the per-user fetch only adds details, and needs its own API permission
+        for verbose in (False, True):
+            c = self.start(
+                TOKEN_REPLY,
+                {'success': True, 'result': {'devices': [{'id': 'dev1', 'uid': 'u1', 'local_key': 'key1'}], 'has_more': False, 'total': 1}},
+                {'success': False, 'code': 1106, 'msg': 'permission deny'},
+            )
+            c.use_old_device_list = False
+            c._get_hw_addresses = MagicMock()
+            with self.subTest(verbose=verbose):
+                result = c.getdevices(verbose=verbose)
+                devices = result['result'] if verbose else result
+                self.assertEqual([d['id'] for d in devices], ['dev1'])
+                self.assertEqual(devices[0]['local_key' if verbose else 'key'], 'key1')
 
     def test_getdevicelog_follows_pages(self):
         c = self.start(
