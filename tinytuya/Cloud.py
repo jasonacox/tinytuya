@@ -472,6 +472,9 @@ class Cloud(object):
                     else:
                         # merge 'result' keys
                         json_data[k] += json_run[k]
+                if not json_run.get('success', True):
+                    # keep this error: a later account would replace it
+                    break
         else:
             json_data = self._get_all_devices()
             if not isinstance(json_data, dict):
@@ -489,7 +492,7 @@ class Cloud(object):
                 # this also gets us the gateway_id for child devices
                 for uid in users.keys():
                     json_data2 = self._get_all_devices( uid=uid )
-                    if not isinstance(json_data2, dict):
+                    if not isinstance(json_data2, dict) or not json_data2.get('success', True):
                         return self.error or error_json(
                             ERR_CLOUD,
                             "Unable to get device list"
@@ -498,8 +501,8 @@ class Cloud(object):
 
         if verbose:
             return json_data
-        elif not json_data or 'result' not in json_data:
-            return error_json(
+        elif not json_data or 'result' not in json_data or not json_data.get('success', True):
+            return self.error or error_json(
                 ERR_CLOUD,
                 "Unable to get device list"
             )

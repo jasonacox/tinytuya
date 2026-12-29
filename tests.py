@@ -4447,6 +4447,51 @@ class TestCloud(unittest.TestCase):
         self.assertIsInstance(result4, dict)
         self.assertEqual(result4['Err'], str(tinytuya.ERR_CLOUDTOKEN))
 
+    def test_getdevices_denied_second_account(self):
+        c = self.start(
+            TOKEN_REPLY,
+            {'success': True, 'result': {'uid': 'u1'}},
+            {'success': True, 'result': {'uid': 'u2'}},
+            {'success': True, 'result': {'uid': 'u3'}},
+            {'success': True, 'result': [{'id': 'dev1', 'name': 'Lamp', 'local_key': 'key1', 'product_id': 'p1'}]},
+            {'success': False, 'code': 1106, 'msg': 'permission deny'},
+            apiDeviceID='dev1, dev2, dev3',
+        )
+        c.use_old_device_list = True
+        result = c.getdevices()
+        self.assertIsInstance(result, dict)
+        self.assertEqual(result['Err'], str(tinytuya.ERR_CLOUD))
+        # u3 must not be queried after u2 fails
+        paths = [urlsplit(call.url).path for call in self.server.calls[1:]]
+        self.assertEqual(paths, [
+            '/v1.0/devices/dev1', '/v1.0/devices/dev2', '/v1.0/devices/dev3',
+            '/v1.0/users/u1/devices', '/v1.0/users/u2/devices',
+        ])
+
+    def test_getdevices_denied_page(self):
+        denied = {'success': False, 'code': 1106, 'msg': 'permission deny'}
+        c = self.start(TOKEN_REPLY, dict(denied))
+        result = c.getdevices()
+        self.assertIsInstance(result, dict)
+        self.assertEqual(result['Err'], str(tinytuya.ERR_CLOUD))
+        c2 = self.start(TOKEN_REPLY, dict(denied))
+        raw = c2.getdevices(verbose=True)
+        self.assertIsInstance(raw, dict)
+        self.assertFalse(raw['success'])
+        self.assertEqual(raw['code'], 1106)
+        self.assertEqual(raw['msg'], 'permission deny')
+
+    def test_getdevices_denied_uid_fetch(self):
+        c = self.start(
+            TOKEN_REPLY,
+            {'success': True, 'result': {'devices': [{'id': 'dev1', 'uid': 'u1'}], 'has_more': False, 'total': 1}},
+            {'success': False, 'code': 1106, 'msg': 'permission deny'},
+        )
+        c.use_old_device_list = False
+        result = c.getdevices()
+        self.assertIsInstance(result, dict)
+        self.assertEqual(result['Err'], str(tinytuya.ERR_CLOUD))
+
     def test_getdevicelog_follows_pages(self):
         c = self.start(
             TOKEN_REPLY,
