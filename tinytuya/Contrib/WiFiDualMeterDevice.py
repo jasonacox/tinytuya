@@ -18,6 +18,7 @@
         get_power_calibration_a()
         get_energy_calibration_a()
         get_power_factor_b()
+        get_frequency_calibration()
         get_current_calibration_b()
         get_power_calibration_b()
         get_energy_calibration_b()
@@ -104,6 +105,7 @@ class WiFiDualMeterDevice(Device):
         DPS_POWER_CALIBRATION_A:          { 'name': 'power_calibration_a', 'scale': 1000 },
         DPS_ENERGY_CALIBRATION_A:         { 'name': 'energy_calibration_a', 'scale': 1000 },
         DPS_POWER_FACTOR_B:               { 'name': 'power_factor_b', 'scale': 100 },
+        DPS_FREQUENCY_CALIBRATION:        { 'name': 'frequency_calibration', 'scale': 1000 },
         DPS_CURRENT_CALIBRATION_B:        { 'name': 'current_calibration_b', 'scale': 1000 },
         DPS_POWER_CALIBRATION_B:          { 'name': 'power_calibration_b', 'scale': 1000 },
         DPS_ENERGY_CALIBRATION_B:         { 'name': 'energy_calibration_b', 'scale': 1000 },
@@ -193,6 +195,9 @@ class WiFiDualMeterDevice(Device):
     def get_power_factor_b(self, status_data=None):
         return self.get_value(dps_code=self.DPS_POWER_FACTOR_B, status_data=status_data)
 
+    def get_frequency_calibration(self, status_data=None):
+        return self.get_value(dps_code=self.DPS_FREQUENCY_CALIBRATION, status_data=status_data)
+
     def get_current_calibration_b(self, status_data=None):
         return self.get_value(dps_code=self.DPS_CURRENT_CALIBRATION_B, status_data=status_data)
 
@@ -236,6 +241,7 @@ class WiFiDualMeterDevice(Device):
             self.get_power_calibration_a,
             self.get_energy_calibration_a,
             self.get_power_factor_b,
+            self.get_frequency_calibration,
             self.get_current_calibration_b,
             self.get_power_calibration_b,
             self.get_energy_calibration_b,
