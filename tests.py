@@ -2844,6 +2844,62 @@ class TestScannerRobustness(unittest.TestCase):
         for s in created_exc:
             s.close.assert_called_once()
 
+    def test_devices_skips_non_dict_udp_json(self):
+        from tinytuya import scanner
+        for raw_json in (b'null', b'[]', b'123'):
+            with self.subTest(raw_json=raw_json):
+                udp, tcp = MagicMock(), MagicMock()
+                udp.recvfrom.return_value = (b'packet', ('192.0.2.11', scanner.UDPPORT))
+                delivered = []
+
+                def select_once(read_socks, write_socks, error_socks, timeout):
+                    if not delivered and read_socks:
+                        delivered.append(True)
+                        return ([read_socks[0]], [], [])
+                    return ([], [], [])
+
+                with patch.object(scanner.socket, 'socket', side_effect=lambda *a, **k: tcp if a[1:2] == (scanner.socket.SOCK_STREAM,) else udp), \
+                        patch.object(scanner.select, 'select', side_effect=select_once), \
+                        patch.object(scanner, 'get_ip_to_broadcast', return_value={}), \
+                        patch.object(scanner, 'send_discovery_request'), \
+                        patch.object(scanner, 'save_snapshotfile'), \
+                        patch.object(scanner, 'DEVICEFILE', '/nonexistent/tinytuya-test-devices.json'), \
+                        patch.object(tinytuya, 'decrypt_udp', return_value=raw_json), \
+                        patch.object(scanner.time, 'sleep'):
+                    result = scanner.devices(color=False, tuyadevices=[], scantime=0.1)
+                self.assertEqual(result, {})
+
+    def test_devices_scan_handles_missing_version(self):
+        from tinytuya import scanner
+        payload = {'gwId': self.DEV_ID, 'ip': '192.0.2.11'}
+        mock_dev = MagicMock()
+        mock_dev.deviceinfo = {'gwId': self.DEV_ID, 'ip': '192.0.2.11', 'version': 3.1, 'name': '', 'key': '', 'mac': ''}
+        mock_dev.dps = {}
+        with patch.object(scanner, 'PollDevice', return_value=mock_dev):
+            result, _ = self._run([], payload=payload, poll=True, byID=True, scantime=0.1)
+        self.assertIn(self.DEV_ID, result)
+        self.assertIn('DEVICE KEY required', mock_dev.message)
+        mock_dev.close.assert_called_once()
+
+    def test_snapshotjson_handles_missing_and_none_name(self):
+        import io
+        from contextlib import redirect_stdout
+        from tinytuya import scanner
+        snapshot_data = {
+            'devices': [
+                {'id': 'a' * 20, 'ip': '192.0.2.10', 'name': None},
+                {'id': 'b' * 20, 'ip': '192.0.2.11'},
+                {'id': 'c' * 20, 'ip': '192.0.2.12', 'name': 'Lamp'},
+            ]
+        }
+        out = io.StringIO()
+        with patch.object(scanner, 'load_snapshotfile', return_value=snapshot_data), \
+                patch.object(scanner, 'devices', return_value={}), \
+                redirect_stdout(out):
+            scanner.snapshotjson()
+        parsed = json.loads(out.getvalue())
+        self.assertEqual([d['id'] for d in parsed['devices']], ['a' * 20, 'b' * 20, 'c' * 20])
+
 
 # ---------------------------------------------------------------------------
 # Wire-path tests: real Device API -> framing -> crypto -> fake device -> back

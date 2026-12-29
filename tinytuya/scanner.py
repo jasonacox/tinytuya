@@ -1779,6 +1779,12 @@ def _devices_scan(verbose, scantime, color, poll, forcescan, byID, show_timer,
                 log.debug("Invalid UDP Packet from %r port %r - %r", ip, tgt_port, data)
                 continue
 
+            if not isinstance(result, dict):
+                if verbose:
+                    print(term.alertdim + "*  Unexpected payload from %r to port %r:%s %r (%r)\n" % (ip, tgt_port, term.normal, result, data))
+                log.debug("Invalid UDP Packet from %r port %r - %r", ip, tgt_port, data)
+                continue
+
             if ip_force_wants_end:
                 continue
 
@@ -1835,7 +1841,7 @@ def _devices_scan(verbose, scantime, color, poll, forcescan, byID, show_timer,
 
                 if poll:
                     # v3.1 does not require a key for polling, but v3.2+ do
-                    if result['version'] != "3.1" and not dkey:
+                    if result.get('version') != "3.1" and not dkey:
                         broadcasted_devices[ip].message = "%s    No Stats for %s: DEVICE KEY required to poll for status%s" % (term.alertdim, ip, term.dim)
                     elif user_break_count:
                         broadcasted_devices[ip].message = "%s    No Stats for %s: User interrupted scan%s" % (term.alertdim, ip, term.dim)
@@ -2220,7 +2226,7 @@ def snapshot(color=True, assume_yes=False, skip_poll=None):
     print("%s%-25s %-24s %-15s %-17s %-5s" % (term.normal, "Name","ID", "IP","Key","Version"))
     print(term.dim)
     by_ip = {}
-    devicesx = sorted(data["devices"], key=lambda x: x['name'])
+    devicesx = sorted(data["devices"], key=_row_name)
     for idx in devicesx:
         device = _build_item( idx, None )
         ips = device['ip'].ljust(15) if device['ip'] else (term.alert + "E: No IP found " + term.normal)
@@ -2357,7 +2363,7 @@ def snapshotjson():
         print(output)
         return
 
-    devicesx = sorted(data["devices"], key=lambda x: x['name'])
+    devicesx = sorted(data["devices"], key=_row_name)
     by_ip = {}
     for idx in devicesx:
         if 'ip' in idx and idx['ip']:
