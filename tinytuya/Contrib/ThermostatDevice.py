@@ -350,7 +350,10 @@ class ThermostatDevice(Device):
         return self.setValue( 'fan_run_time', int(rt) )
 
     def setValue( self, key, val ):
-        dps, val = self.parseValue( key, val )
+        parsed = self.parseValue( key, val )
+        if not parsed:
+            return False
+        dps, val = parsed
 
         if not self.delay_updates:
             return self.set_value( dps, val, nowait=True )
@@ -359,9 +362,18 @@ class ThermostatDevice(Device):
         return True
 
     def setValues( self, val_dict ):
+        updates = {}
         for key in val_dict:
-            dps, val = self.parseValue( key, val_dict[key] )
-            self.delayed_updates[dps] = val
+            parsed = self.parseValue( key, val_dict[key] )
+            if not parsed:
+                return False
+            dps, val = parsed
+            updates[dps] = val
+
+        if not updates:
+            return False
+
+        self.delayed_updates.update(updates)
 
         if not self.delay_updates:
             payload = self.generate_payload(CONTROL, self.delayed_updates)

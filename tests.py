@@ -628,6 +628,92 @@ class TestThermostatSchedule(unittest.TestCase):
         self.assertEqual(schedule['monday']['wake'].heatto, 18.0)
 
 
+class TestThermostatDevice(unittest.TestCase):
+    def _make_device(self):
+        return ThermostatDevice('0123456789abcdef', '192.0.2.10', 'abcdefghijklmnop')
+
+    def test_set_value_unknown_key_returns_false(self):
+        dev = self._make_device()
+        dev.set_value = MagicMock()
+
+        self.assertIs(dev.setValue('nonexistent_key', 1), False)
+        dev.set_value.assert_not_called()
+        self.assertEqual(dev.delayed_updates, {})
+
+        dev.delayUpdates()
+        self.assertIs(dev.setValue('nonexistent_key', 1), False)
+        self.assertEqual(dev.delayed_updates, {})
+
+    def test_set_value_valid_key(self):
+        dev = self._make_device()
+        dev.set_value = MagicMock(return_value=b'ok')
+
+        res = dev.setValue('mode', 'cool')
+        self.assertEqual(res, b'ok')
+        dev.set_value.assert_called_once_with('2', 'cool', nowait=True)
+
+    def test_set_values_unknown_keys_returns_false(self):
+        dev = self._make_device()
+        dev.generate_payload = MagicMock()
+        dev.send = MagicMock()
+
+        self.assertIs(dev.setValues({'nonexistent_key': 1}), False)
+        dev.generate_payload.assert_not_called()
+        dev.send.assert_not_called()
+
+        dev.delayUpdates()
+        self.assertIs(dev.setValues({'nonexistent_key': 1}), False)
+        self.assertEqual(dev.delayed_updates, {})
+
+    def test_set_values_partial_invalid_returns_false(self):
+        dev = self._make_device()
+        dev.generate_payload = MagicMock(return_value=b'payload')
+        dev.send = MagicMock(return_value=b'ack')
+
+        self.assertIs(dev.setValues({'mode': 'heat', 'nonexistent_key': 1}), False)
+        dev.generate_payload.assert_not_called()
+        dev.send.assert_not_called()
+        self.assertEqual(dev.delayed_updates, {})
+
+        dev.delayUpdates()
+        dev.setValue('mode', 'cool')
+        self.assertIs(dev.setValues({'mode': 'heat', 'nonexistent_key': 1}), False)
+        self.assertEqual(dev.delayed_updates, {'2': 'cool'})
+        dev.generate_payload.assert_not_called()
+        dev.send.assert_not_called()
+
+    def test_set_values_before_status_returns_false(self):
+        dev = self._make_device()
+        dev.generate_payload = MagicMock(return_value=b'payload')
+        dev.send = MagicMock(return_value=b'ack')
+
+        self.assertIs(dev.setValues({'mode': 'heat', 'heating_setpoint_c': 20}), False)
+        dev.generate_payload.assert_not_called()
+        dev.send.assert_not_called()
+        self.assertEqual(dev.delayed_updates, {})
+
+        dev.delayUpdates()
+        self.assertIs(dev.setValues({'mode': 'heat', 'heating_setpoint_c': 20}), False)
+        dev.generate_payload.assert_not_called()
+        dev.send.assert_not_called()
+        self.assertEqual(dev.delayed_updates, {})
+
+    def test_set_values_empty_returns_false_and_valid_sends(self):
+        dev = self._make_device()
+        dev.generate_payload = MagicMock(return_value=b'payload')
+        dev.send = MagicMock(return_value=b'ack')
+
+        self.assertIs(dev.setValues({}), False)
+        dev.generate_payload.assert_not_called()
+        dev.send.assert_not_called()
+
+        res = dev.setValues({'mode': 'heat'})
+        self.assertEqual(res, b'ack')
+        dev.generate_payload.assert_called_once_with(tinytuya.CONTROL, {'2': 'heat'})
+        dev.send.assert_called_once_with(b'payload')
+        self.assertEqual(dev.delayed_updates, {})
+
+
 class TestIRHeadKey(unittest.TestCase):
     """pulses_to_head_key() must give a pair that head_key_to_pulses() turns back
     into the same pulses."""
