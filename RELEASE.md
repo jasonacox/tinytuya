@@ -1,5 +1,10 @@
 # RELEASE NOTES
 
+## Unreleased
+
+### Bug fixes
+* **Protocol v3.5**: a frame too short to hold a return code now raises `DecodeError` and is skipped, so a good reply behind it is still read. It raised `struct.error`, which dropped the connection and sent the command again. Decrypting empty data now raises `ValueError` with every crypto library. Via [#811](https://github.com/jasonacox/tinytuya/pull/811) by @mkranjcic.
+
 ## v1.22.1 - Connection & Device Fixes
 
 ### Bug fixes
