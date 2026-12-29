@@ -701,7 +701,12 @@ class BulbDevice(Device):
         else:
             # for colour mode use hsv to increase brightness
             value = brightness / float(self.dpset['value_max'])
-            (h, s, v) = self.colour_hsv(state=state, nowait=nowait)
+            hsv = self.colour_hsv(state=state, nowait=nowait)
+            if isinstance(hsv, dict):
+                return hsv
+            if hsv is None:
+                return error_json(ERR_JSON, 'set_brightness: Device does not report colour.')
+            (h, s, v) = hsv
             return self.set_hsv(h, s, value, nowait=nowait)
 
     def set_colourtemp_percentage(self, colourtemp=100, nowait=False):
@@ -801,6 +806,8 @@ class BulbDevice(Device):
         hexvalue = self.get_value('colour', state=state, nowait=nowait)
         if isinstance( hexvalue, dict ):
             return hexvalue # Error
+        if not isinstance( hexvalue, str ):
+            return None
         return BulbDevice.hexvalue_to_hsv(hexvalue, self.dpset['value_hexformat'])
 
     def state(self, nowait=False):
