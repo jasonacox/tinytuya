@@ -12,12 +12,16 @@
 
  Functions
     AtorchTemperatureControllerDevice:
-        get_energy_consumption()
-        get_current()
-        get_power()
-        get_get_voltage()
-        get_state()
-        get_temp()
+        # All getters take an optional status_data dict (calls status() if None)
+        # and return None when no data is available.
+        get_energy_consumption(status_data=None)
+        get_current(status_data=None)
+        get_power(status_data=None)
+        get_total_power(status_data=None)
+        get_voltage(status_data=None)
+        get_temp_unit(status_data=None)
+        get_state(status_data=None)
+        get_temp(status_data=None)
     Inherited
         json = status()                    # returns json payload
         set_version(version)               # 3.1 [default] or 3.3
