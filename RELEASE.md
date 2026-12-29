@@ -1,5 +1,10 @@
 # RELEASE NOTES
 
+## Unreleased
+
+### Bug fixes
+* **Device**: when a v3.2 or newer device sends JSON that is not an object, such as `null` or a list, `status()` and `receive()` now return error 900 with the text in `invalid_json`. Some of these gave error 904 and others were returned as they were. A reply whose `data` is not an object is returned as it is instead of as error 904. Via [#812](https://github.com/jasonacox/tinytuya/pull/812) by @mkranjcic.
+
 ## v1.22.1 - Connection & Device Fixes
 
 ### Bug fixes
