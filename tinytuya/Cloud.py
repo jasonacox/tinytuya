@@ -130,7 +130,7 @@ class Cloud(object):
         if apiRegion is None:
             apiRegion = self.apiRegion
         if apiRegion is None:
-            return
+            raise TypeError('Tuya Cloud region required')
         self.apiRegion = apiRegion.lower()
         self.urlhost = "openapi.tuyacn.com"          # China Data Center
         if self.apiRegion == "us" or self.apiRegion == "az":
@@ -387,7 +387,7 @@ class Cloud(object):
                 log.debug( 'Cloud response: %r', result )
 
             if not isinstance(result, dict):
-                break
+                return None
 
             # format it the same as before, basically just moves result->devices into result
             for i in result:
@@ -460,7 +460,10 @@ class Cloud(object):
                 uri = 'users/%s/devices' % uid
                 json_run = self._tuyaplatform(uri)
                 if not json_run or not isinstance(json_run, dict):
-                    continue
+                    return self.error or error_json(
+                        ERR_CLOUD,
+                        "Unable to get device list"
+                    )
                 # merge the dicts
                 for k in json_run:
                     if (k not in json_data) or (k != 'result'):
@@ -471,6 +474,11 @@ class Cloud(object):
                         json_data[k] += json_run[k]
         else:
             json_data = self._get_all_devices()
+            if not isinstance(json_data, dict):
+                return self.error or error_json(
+                    ERR_CLOUD,
+                    "Unable to get device list"
+                )
             users = {}
             # loop through all devices and build a list of user IDs
             for dev in json_data['result']:
@@ -481,6 +489,11 @@ class Cloud(object):
                 # this also gets us the gateway_id for child devices
                 for uid in users.keys():
                     json_data2 = self._get_all_devices( uid=uid )
+                    if not isinstance(json_data2, dict):
+                        return self.error or error_json(
+                            ERR_CLOUD,
+                            "Unable to get device list"
+                        )
                     self._update_device_list( json_data['result'], json_data2['result'] )
 
         if verbose:

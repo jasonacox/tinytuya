@@ -4398,10 +4398,10 @@ class TestCloud(unittest.TestCase):
     def test_setregion_none(self):
         c = self.start(TOKEN_REPLY)
         c.apiRegion = None
-        c.setregion(None)
-        self.assertIsNone(c.apiRegion)
-        c2 = tinytuya.Cloud(apiKey=API_KEY, apiSecret=API_SECRET, initial_token='TOKEN1')
-        self.assertIsNone(c2.apiRegion)
+        with self.assertRaises(TypeError):
+            c.setregion(None)
+        with self.assertRaises(TypeError):
+            tinytuya.Cloud(apiKey=API_KEY, apiSecret=API_SECRET, initial_token='TOKEN1')
 
     def test_get_hw_addresses_none_response(self):
         c = self.start(TOKEN_REPLY, TOKEN_INVALID, {'success': False, 'msg': 'sign invalid'})
@@ -4411,16 +4411,41 @@ class TestCloud(unittest.TestCase):
 
     def test_get_all_devices_none_response(self):
         c = self.start(TOKEN_REPLY, TOKEN_INVALID, {'success': False, 'msg': 'sign invalid'})
-        self.assertEqual(c._get_all_devices(), {'result': [], 'fetches': 1, 'total': 0})
+        self.assertIsNone(c._get_all_devices())
+        c2 = self.start(
+            TOKEN_REPLY,
+            {'success': True, 'result': {'devices': [{'id': 'dev1'}], 'has_more': True, 'last_row_key': 'k1', 'total': 2}},
+            TOKEN_INVALID,
+            {'success': False, 'msg': 'sign invalid'},
+        )
+        self.assertIsNone(c2._get_all_devices())
 
     def test_getdevices_none_response(self):
         c = self.start(TOKEN_REPLY, {'success': True, 'result': {'uid': 'u1'}},
                        TOKEN_INVALID, {'success': False, 'msg': 'sign invalid'}, apiDeviceID='dev1')
         result = c.getdevices()
-        self.assertEqual(result['Err'], str(tinytuya.ERR_CLOUD))
+        self.assertIsInstance(result, dict)
+        self.assertEqual(result['Err'], str(tinytuya.ERR_CLOUDTOKEN))
         c2 = self.start(TOKEN_REPLY, {'success': True, 'result': {'uid': 'u1'}},
                         TOKEN_INVALID, {'success': False, 'msg': 'sign invalid'}, apiDeviceID='dev1')
-        self.assertEqual(c2.getdevices(verbose=True), {})
+        result_verbose = c2.getdevices(verbose=True)
+        self.assertIsInstance(result_verbose, dict)
+        self.assertEqual(result_verbose['Err'], str(tinytuya.ERR_CLOUDTOKEN))
+        c3 = self.start(TOKEN_REPLY, TOKEN_INVALID, {'success': False, 'msg': 'sign invalid'})
+        c3.use_old_device_list = False
+        result3 = c3.getdevices()
+        self.assertIsInstance(result3, dict)
+        self.assertEqual(result3['Err'], str(tinytuya.ERR_CLOUDTOKEN))
+        c4 = self.start(
+            TOKEN_REPLY,
+            {'success': True, 'result': {'devices': [{'id': 'dev1', 'uid': 'u1'}], 'has_more': False, 'total': 1}},
+            TOKEN_INVALID,
+            {'success': False, 'msg': 'sign invalid'},
+        )
+        c4.use_old_device_list = False
+        result4 = c4.getdevices()
+        self.assertIsInstance(result4, dict)
+        self.assertEqual(result4['Err'], str(tinytuya.ERR_CLOUDTOKEN))
 
     def test_getdevicelog_follows_pages(self):
         c = self.start(
