@@ -795,6 +795,32 @@ class TestAtorchTemperatureControllerStatusData(unittest.TestCase):
                 self.assertIsNone(getattr(d, name)())
                 d.status.assert_called_once_with()
 
+    def test_getters_return_none_for_values_a_partial_update_does_not_include(self):
+        # devices push updates that hold only the changed values
+        values = {
+            '101': ('get_state',), '108': ('get_current', 'get_energy_consumption'),
+            '109': ('get_power', 'get_energy_consumption'), '110': ('get_voltage', 'get_energy_consumption'),
+            '111': ('get_total_power',), '118': ('get_temp_unit',), '103': (),
+        }
+        getters = {name for names in values.values() for name in names} | {'get_temp'}
+        d = self._device()
+        for dp, present in values.items():
+            update = {'dps': {dp: self.SAMPLE_DPS['dps'][dp]}}
+            for name in sorted(getters):
+                with self.subTest(dp=dp, getter=name):
+                    self.assertEqual(getattr(d, name)(update) is not None, name in present)
+        d.status.assert_not_called()
+        self.assertEqual(d.get_state({'dps': {'101': 'socket'}}), {'mode': 'socket'})
+        self.assertEqual(d.get_energy_consumption({'dps': {'108': 0}}), {'current_raw': 0, 'current_fmt': '0 mA'})
+
+    def test_get_temp_queries_the_unit_when_a_partial_update_does_not_include_it(self):
+        d = self._device()
+        self.assertEqual(d.get_temp({'dps': {'102': 235}}), {'cur_temp_raw': 23.5, 'cur_temp_fmt': '23.5 C'})
+        d.status.assert_called_once_with()
+        d = self._device({'dps': {'102': 235}})
+        self.assertEqual(d.get_temp(), {'cur_temp_raw': 23.5, 'cur_temp_fmt': '23.5'})
+        d.status.assert_called_once_with()
+
 
 class TestDeviceLogContext(unittest.TestCase):
     """Debug lines from device methods carry the device ID; logger names stay __name__ (#746)."""

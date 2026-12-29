@@ -3,7 +3,7 @@
 ## Unreleased
 
 ### Bug fixes
-* **AtorchTemperatureControllerDevice**: `get_temp()`, `get_state()`, and `get_energy_consumption()` now accept and forward `status_data` so they do not issue extra `status()` queries, and return `None` when `status()` returns no DPS data. Via [#810](https://github.com/jasonacox/tinytuya/pull/810) by @mkranjcic.
+* **AtorchTemperatureControllerDevice**: `get_temp()`, `get_state()`, and `get_energy_consumption()` now accept and forward `status_data` so they do not issue extra `status()` queries, and all getters return `None` when the data does not include the value, such as after an error or in a partial update. Via [#810](https://github.com/jasonacox/tinytuya/pull/810) by @mkranjcic.
 
 ## v1.22.1 - Connection & Device Fixes
 
