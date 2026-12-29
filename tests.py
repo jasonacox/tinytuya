@@ -2718,6 +2718,8 @@ class TestScannerRobustness(unittest.TestCase):
 
     def test_poll_device_read_data_coalesced_6699_frames(self):
         # v3.5 devices can coalesce a null ACK and status reply into one recv()
+        if not mh.AESCipher(LOCAL_KEY.encode('latin1')).CRYPTOLIB_HAS_GCM:
+            self.skipTest("crypto backend has no GCM support")
         from tinytuya import scanner
         options = {'connect_timeout': 3, 'data_timeout': 3, 'termcolors': scanner.TermColors(*tinytuya.termcolor(False)),
                    'verbose': False, 'retries': 2, 'tuyadevices': [], 'keylist': []}
@@ -2744,6 +2746,8 @@ class TestScannerRobustness(unittest.TestCase):
 
     def test_force_scan_read_data_coalesced_6699_frames(self):
         # advancing by header.total_length avoids false prefix matches inside an earlier 0x6699 frame
+        if not mh.AESCipher(LOCAL_KEY.encode('latin1')).CRYPTOLIB_HAS_GCM:
+            self.skipTest("crypto backend has no GCM support")
         from tinytuya import scanner
         dev = self._force_scanned_device()
         dev.deviceinfo['version'] = 3.5
