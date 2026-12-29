@@ -524,7 +524,7 @@ class TestRFRemoteControlDevice(unittest.TestCase):
             result = d.receive_button(timeout=10)
 
         self.assertIsNone(result)
-        self.assertEqual([c[0][0] for c in mock_set_timeout.call_args_list], [10, 1, 7])
+        self.assertEqual([c[0][0] for c in mock_set_timeout.call_args_list], [7, 1, 7])
         self.assertEqual(d.connection_timeout, 7)
 
     def test_rf_receive_button_sets_remaining_socket_timeout(self):
@@ -548,8 +548,55 @@ class TestRFRemoteControlDevice(unittest.TestCase):
             result = d.rf_receive_button(timeout=10)
 
         self.assertIsNone(result)
-        self.assertEqual([c[0][0] for c in mock_set_timeout.call_args_list], [10, 1, 7])
+        self.assertEqual([c[0][0] for c in mock_set_timeout.call_args_list], [7, 1, 7])
         self.assertEqual(d.connection_timeout, 7)
+
+    def test_ir_receive_button_handles_none_socket_timeout(self):
+        d = IRRemoteControlDevice('DEVICE_ID_HERE', 'IP_ADDRESS_HERE', LOCAL_KEY, version=3.3, control_type=1)
+        d.set_socketTimeout(None)
+        d.study_start = MagicMock()
+        d.study_end = MagicMock()
+
+        now = [1000.0]
+
+        def fake_send_receive(_):
+            now[0] += 9.7 if now[0] == 1000.0 else 0.4
+            return None
+
+        import importlib
+        ir_mod = importlib.import_module('tinytuya.Contrib.IRRemoteControlDevice')
+        d._send_receive = MagicMock(side_effect=fake_send_receive)
+        with patch.object(ir_mod.time, 'time', side_effect=lambda: now[0]), \
+             patch.object(d, 'set_socketTimeout', wraps=d.set_socketTimeout) as mock_set_timeout:
+            result = d.receive_button(timeout=10)
+
+        self.assertIsNone(result)
+        self.assertEqual([c[0][0] for c in mock_set_timeout.call_args_list], [10, 1, None])
+        self.assertIsNone(d.connection_timeout)
+
+    def test_rf_receive_button_handles_none_socket_timeout(self):
+        d = build_mock_rf()
+        d.set_socketTimeout(None)
+        d.rf_study_start = MagicMock()
+        d.rf_study_end = MagicMock()
+        d.set_socketPersistent = MagicMock()
+
+        now = [1000.0]
+
+        def fake_send_receive(_):
+            now[0] += 9.7 if now[0] == 1000.0 else 0.4
+            return None
+
+        import importlib
+        rf_mod = importlib.import_module('tinytuya.Contrib.RFRemoteControlDevice')
+        d._send_receive = MagicMock(side_effect=fake_send_receive)
+        with patch.object(rf_mod.time, 'time', side_effect=lambda: now[0]), \
+             patch.object(d, 'set_socketTimeout', wraps=d.set_socketTimeout) as mock_set_timeout:
+            result = d.rf_receive_button(timeout=10)
+
+        self.assertIsNone(result)
+        self.assertEqual([c[0][0] for c in mock_set_timeout.call_args_list], [10, 1, None])
+        self.assertIsNone(d.connection_timeout)
 
 
 class TestThermostatSchedule(unittest.TestCase):
