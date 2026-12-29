@@ -4759,6 +4759,7 @@ class TestCliNoneGuards(unittest.TestCase):
 
     def test_build_device_skips_none_name(self):
         import argparse
+        import os
         import tempfile
         from tinytuya import cli
 
@@ -4766,12 +4767,13 @@ class TestCliNoneGuards(unittest.TestCase):
             {'name': None, 'id': 'dev1', 'key': LOCAL_KEY, 'ip': '192.0.2.1', 'version': '3.3'},
             {'name': 'LivingRoom', 'id': 'dev2', 'key': LOCAL_KEY, 'ip': '192.0.2.2', 'version': '3.3'},
         ]
-        with tempfile.NamedTemporaryFile('w', suffix='.json') as f:
-            json.dump(devices, f)
-            f.flush()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            devices_path = os.path.join(tmpdir, 'devices.json')
+            with open(devices_path, 'w') as f:
+                json.dump(devices, f)
             args = argparse.Namespace(
                 id=None, key=None, ip=None, dev_version=None,
-                device_file=f.name, name='livingroom',
+                device_file=devices_path, name='livingroom',
             )
             dev = cli._build_device(args)
         self.assertEqual(dev.id, 'dev2')
