@@ -1,9 +1,13 @@
 # RELEASE NOTES
 
+## Unreleased
+
+### Bug fixes
+* **IRRemoteControlDevice & RFRemoteControlDevice**: `receive_button()` and `rf_receive_button()` now wait up to the device's socket timeout at a time instead of always 1 second, so they reconnect less often while waiting for a button. Via [#808](https://github.com/jasonacox/tinytuya/pull/808) by @mkranjcic.
+
 ## v1.22.1 - Connection & Device Fixes
 
 ### Bug fixes
-* **IRRemoteControlDevice & RFRemoteControlDevice**: `receive_button()` and `rf_receive_button()` now set the socket timeout to the remaining wait time instead of always clamping it to 1 second.
 * **WiFiDualMeterDevice**: the `get_*()` methods now read the `status_data` passed to them instead of querying the device again. `print_all()` no longer sends an extra status query for every value it prints, and also prints the current calibration of channel B. Via [#802](https://github.com/jasonacox/tinytuya/pull/802) by @omarmohelal.
 * **XenonDevice**: `_send_receive()` now closes a dead socket when `_recv_all()` raises `ConnectionClosedError` (e.g., when a device closes an idle persistent connection) instead of looping on the closed socket, while keeping the existing `DecodeError` retry path for corrupt frames. Via [#797](https://github.com/jasonacox/tinytuya/pull/797) by @mkranjcic.
 * **BulbDevice**: `set_scene()` no longer raises `KeyError` on Type A bulbs, where the scene number is part of the mode DP. Via [#794](https://github.com/jasonacox/tinytuya/pull/794) by @omarmohelal.
