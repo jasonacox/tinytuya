@@ -25,6 +25,7 @@ from tinytuya.Contrib.SoriaInverterDevice import SoriaInverterDevice
 from tinytuya.Contrib.RFRemoteControlDevice import RFRemoteControlDevice
 from tinytuya.Contrib.IRRemoteControlDevice import IRRemoteControlDevice
 from tinytuya.Contrib.AtorchTemperatureControllerDevice import AtorchTemperatureControllerDevice
+from tinytuya.Contrib.PresenceDetectorDevice import PresenceDetectorDevice
 from tinytuya.Contrib.WiFiDualMeterDevice import WiFiDualMeterDevice
 from tinytuya.core import message_helper as mh
 from tinytuya.core.exceptions import DecodeError
@@ -876,6 +877,77 @@ class TestCloudMappingUnits(unittest.TestCase):
 
         self.assertEqual([mapping[str(i)]['values']['unit'] for i in range(len(units))],
                          ['cm', 'sec', 'pcs', '°C', '°F', '°C', '°C', '°F', 's'])
+
+
+class TestPresenceDetectorDevice(unittest.TestCase):
+    def _make_device(self):
+        return PresenceDetectorDevice('DEVICE_ID_HERE', 'IP_ADDRESS_HERE', LOCAL_KEY, version=3.3)
+
+    def test_status_returns_unusable_initial_response_without_sleep(self):
+        d = self._make_device()
+        for bad in (None, 'invalid', {'Error': 'Timeout', 'Err': '901'}, {}, {'dps': None}):
+            with self.subTest(bad=bad):
+                with patch('tinytuya.Contrib.PresenceDetectorDevice.Device.status', return_value=bad) as mock_status, \
+                        patch('tinytuya.Contrib.PresenceDetectorDevice.time.sleep') as mock_sleep:
+                    self.assertEqual(d.status(), bad)
+                mock_status.assert_called_once_with()
+                mock_sleep.assert_not_called()
+
+    def test_status_returns_unusable_retry_response_without_sleep(self):
+        d = self._make_device()
+        partial = {'dps': {'2': 5}}
+        for bad in (None, 'invalid', {'Error': 'Timeout', 'Err': '901'}, {}, {'dps': None}):
+            with self.subTest(bad=bad):
+                with patch('tinytuya.Contrib.PresenceDetectorDevice.Device.status', side_effect=[partial, bad]) as mock_status, \
+                        patch('tinytuya.Contrib.PresenceDetectorDevice.time.sleep') as mock_sleep:
+                    self.assertEqual(d.status(), bad)
+                self.assertEqual(mock_status.call_count, 2)
+                mock_sleep.assert_not_called()
+
+    def test_status_skips_sleep_when_presence_found_on_retry(self):
+        d = self._make_device()
+        partial = {'dps': {'2': 5}}
+        complete = {'dps': {'1': 'presence', '2': 5}}
+        with patch('tinytuya.Contrib.PresenceDetectorDevice.Device.status', side_effect=[partial, complete]) as mock_status, \
+                patch('tinytuya.Contrib.PresenceDetectorDevice.time.sleep') as mock_sleep:
+            self.assertEqual(d.status(), complete)
+        self.assertEqual(mock_status.call_count, 2)
+        mock_sleep.assert_not_called()
+
+    def test_status_skips_final_sleep_when_retries_exhausted(self):
+        d = self._make_device()
+        partial = {'dps': {'2': 5}}
+        with patch('tinytuya.Contrib.PresenceDetectorDevice.Device.status', return_value=partial) as mock_status, \
+                patch('tinytuya.Contrib.PresenceDetectorDevice.time.sleep') as mock_sleep:
+            self.assertEqual(d.status(), partial)
+        self.assertEqual(mock_status.call_count, 6)
+        self.assertEqual(mock_sleep.call_count, 4)
+        mock_sleep.assert_called_with(5)
+
+    def test_getters_and_status_json_handle_partial_and_invalid_status(self):
+        d = self._make_device()
+        getters = (
+            d.get_presence_state,
+            d.get_sensitivity,
+            d.get_near_detection,
+            d.get_far_detection,
+            d.get_checking_result,
+            d.get_target_distance,
+        )
+        for bad in (None, {'Error': 'Timeout', 'Err': '901'}, {}):
+            with self.subTest(bad=bad):
+                d.status = MagicMock(return_value=bad)
+                self.assertEqual(d.status_json(), bad)
+                for getter in getters:
+                    self.assertEqual(getter(), bad)
+
+        d.status = MagicMock(return_value={'dps': {'1': 'presence'}})
+        parsed = json.loads(d.status_json())
+        self.assertEqual(parsed['Presence'], 'presence')
+        self.assertIsNone(parsed['Sensitivity'])
+        self.assertEqual(d.get_presence_state(), 'presence')
+        for getter in getters[1:]:
+            self.assertIsNone(getter())
 
 
 class TestWiFiDualMeterStatusData(unittest.TestCase):
