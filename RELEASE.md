@@ -4,6 +4,7 @@
 
 ### Bug fixes
 * **IRRemoteControlDevice & RFRemoteControlDevice**: `receive_button()` and `rf_receive_button()` now wait up to the device's socket timeout at a time instead of always 1 second, so they reconnect less often while waiting for a button. Via [#808](https://github.com/jasonacox/tinytuya/pull/808) by @mkranjcic.
+* **ThermostatDevice**: an empty sensor list (DP 122 or 125 to 128) in a response no longer raises `TypeError`, so `status()` and `receive()` still update the other values. Via [#813](https://github.com/jasonacox/tinytuya/pull/813) by @socaseinpoint.
 
 ## v1.22.1 - Connection & Device Fixes
 
