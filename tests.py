@@ -1281,6 +1281,37 @@ class TestSessionCrypto(unittest.TestCase):
         with self.assertRaises(DecodeError):
             d._receive()
 
+    def test_unpack_6699_short_payload_raises_decode_error(self):
+        key = LOCAL_KEY.encode('latin1')
+        # header.length=20 (0 bytes after 12-byte IV) and 31 (3 bytes after 12-byte IV)
+        for length in (20, 31):
+            frame = (
+                struct.pack(mh.H.MESSAGE_HEADER_FMT_6699, mh.H.PREFIX_6699_VALUE, 0, 1, 8, length)
+                + b'\x00' * (length - 16)
+                + b'\x00' * 16
+                + mh.H.SUFFIX_6699_BIN
+            )
+            with self.assertRaises(DecodeError):
+                mh.unpack_message(frame, hmac_key=key)
+
+        cipher = mh.AESCipher(key)
+        if cipher.CRYPTOLIB_HAS_GCM:
+            # Valid GCM frame with 2-byte plaintext (< 4-byte retcode) must also raise DecodeError
+            short_valid = mh.pack_message(
+                mh.TuyaMessage(1, 16, None, b'ab', 0, True, mh.H.PREFIX_6699_VALUE, b'\x00' * 12),
+                hmac_key=key,
+            )
+            with self.assertRaises(DecodeError):
+                mh.unpack_message(short_valid, hmac_key=key)
+
+    def test_unpad_empty_raises_value_error(self):
+        from tinytuya.core.crypto_helper import _AESCipher_Base
+        with self.assertRaises(ValueError):
+            _AESCipher_Base._unpad(b'')
+        cipher = mh.AESCipher(LOCAL_KEY.encode('latin1'))
+        with self.assertRaises(ValueError):
+            cipher.decrypt(b'', use_base64=False, verify_padding=True)
+
 
 import socket as _socket_mod
 from tinytuya.core.Monitor import Monitor, _accepts_nowait

@@ -449,6 +449,7 @@ Properties:
 * All multi‑byte integers big‑endian.
 * Entire payload (and optional retcode) is both encrypted and authenticated; header fields are only authenticated.
 * After decrypt: for TCP data frames the library always strips the first 4 bytes as the retcode before JSON decode. (A `{`-lookahead heuristic exists only for UDP discovery decrypts, where the retcode may be absent.)
+* A TCP data frame that decrypts to fewer than 4 bytes has no complete retcode. The library rejects it with `DecodeError` and reads the next frame.
 
 `length` counts bytes from IV start through end of Tag (excludes footer).
 

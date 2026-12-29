@@ -79,6 +79,8 @@ class _AESCipher_Base(object):
 
     @staticmethod
     def _unpad(s, verify_padding=False):
+        if not s:
+            raise ValueError("invalid padding (empty input)")
         padlen = ord(s[-1:])
         if padlen < 1 or padlen > 16:
             raise ValueError("invalid padding length byte")
@@ -183,7 +185,7 @@ class _AESCipher_pyaes(_AESCipher_Base):
         if use_base64:
             enc = base64.b64decode(enc)
 
-        if len(enc) % 16 != 0:
+        if not enc or len(enc) % 16 != 0:
             raise ValueError("invalid length: %d" % len(enc))
 
         cipher = pyaes.blockfeeder.Decrypter(
