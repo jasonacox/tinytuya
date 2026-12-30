@@ -703,7 +703,7 @@ class BulbDevice(Device):
             value = brightness / float(self.dpset['value_max'])
             hsv = self.colour_hsv(state=state, nowait=nowait)
             if hsv is None:
-                return error_json(ERR_STATE, 'set_brightness: Device did not report its colour.')
+                return error_json(ERR_STATE, 'set_brightness: The bulb did not report its colour. Set a colour first, for example with set_hsv().')
             return self.set_hsv(hsv[0], hsv[1], value, nowait=nowait)
 
     def set_colourtemp_percentage(self, colourtemp=100, nowait=False):
