@@ -1427,7 +1427,9 @@ class TestSessionCrypto(unittest.TestCase):
 
 
 import socket as _socket_mod
-from tinytuya.core.Monitor import Monitor, _accepts_nowait
+import sys as _sys_mod
+from tinytuya.core.Monitor import Monitor, _accepts_nowait, _DeviceState
+_monitor_mod = _sys_mod.modules['tinytuya.core.Monitor']
 
 
 class _FakeDevice:
@@ -1983,6 +1985,29 @@ class TestMonitorReliability(unittest.TestCase):
         self.assertNotIn('devR5', mon._reconnect_queue)
         self.assertNotIn('devR5', mon._devices_in_reconnect)
         new_dev.socket.close()
+
+    def test_decode_and_dispatch_drops_55aa_bad_crc_and_bad_hmac(self):
+        for ver in (3.3, 3.4):
+            with self.subTest(version=ver):
+                received = []
+                mon = self._make(on_status=lambda dev, data: received.append((dev.id, data)))
+                dev = tinytuya.Device('dev55aa', '192.0.2.10', LOCAL_KEY, version=ver, persist=True)
+                fake = FakeTuyaDevice(ver, dev_id='dev55aa', dps={'1': True})
+                payload = fake._seal(fake._status({'1': True}), True)
+                good_frame = fake._frame(CMD.DP_QUERY, payload, 1)
+                bad_frame = bytearray(good_frame)
+                bad_frame[-5] ^= 0xFF
+                bad_frame = bytes(bad_frame)
+
+                state = _DeviceState(dev)
+                with self.assertLogs(_monitor_mod.log, logging.DEBUG) as logs:
+                    mon._decode_and_dispatch(state, bad_frame, mh.parse_header(bad_frame))
+                self.assertEqual(received, [])
+                self.assertTrue(any('CRC/HMAC check failed' in m for m in logs.output))
+
+                mon._decode_and_dispatch(state, good_frame, mh.parse_header(good_frame))
+                self.assertEqual(len(received), 1)
+                self.assertEqual(received[0][1]['dps'], {'1': True})
 
 
 class _FakeScanClock:
@@ -4310,6 +4335,76 @@ class TestDecodeErrorClosesSocket(_WireTestCase):
         self.assertEqual(fake.connections, 1)
         self.assertEqual(len(fake.requests), 1)
 
+    def test_corrupt_55aa_crc_rejected_v33(self):
+        fake = FakeTuyaDevice(3.3, dps={'1': True})
+        self._attach_eof(fake)
+        d = tinytuya.Device('DEVICE_ID_HERE', '192.0.2.10', LOCAL_KEY, version=3.3,
+                            connection_retry_limit=1, send_retry_limit=0)
+        self.addCleanup(d.close)
+        d.set_retry(False)
+
+        real_rb = fake.receive_bytes
+
+        def corrupt_crc(data):
+            good = real_rb(data)
+            bad = bytearray(good)
+            bad[-5] ^= 0xFF
+            return bytes(bad)
+        fake.receive_bytes = corrupt_crc
+
+        with self.assertLogs(_xenon_mod.log, logging.DEBUG) as logs:
+            res = d.status()
+        self.assertEqual(res['Err'], str(ERR_PAYLOAD))
+        self.assertEqual(sum(1 for r in logs.records if r.exc_info and 'CRC/HMAC check failed' in str(r.exc_info[1])), 1)
+
+    def test_corrupt_55aa_hmac_rejected_v34(self):
+        fake = FakeTuyaDevice(3.4, dps={'1': True})
+        self._attach_eof(fake)
+        d = tinytuya.Device('DEVICE_ID_HERE', '192.0.2.10', LOCAL_KEY, version=3.4,
+                            persist=True, connection_retry_limit=1, send_retry_limit=0)
+        self.addCleanup(d.close)
+
+        res1 = d.status()
+        self.assertEqual(res1['dps'], {'1': True})
+
+        real_rb = fake.receive_bytes
+
+        def corrupt_hmac(data):
+            good = real_rb(data)
+            bad = bytearray(good)
+            bad[-5] ^= 0xFF
+            return bytes(bad)
+        fake.receive_bytes = corrupt_hmac
+        d.set_retry(False)
+
+        with self.assertLogs(_xenon_mod.log, logging.DEBUG) as logs:
+            res2 = d.status()
+        self.assertEqual(res2['Err'], str(ERR_PAYLOAD))
+        self.assertEqual(sum(1 for r in logs.records if r.exc_info and 'CRC/HMAC check failed' in str(r.exc_info[1])), 1)
+
+    def test_corrupt_55aa_crc_closes_socket_and_retries(self):
+        fake = FakeTuyaDevice(3.3, dps={'1': True})
+        sockets = self._attach_eof(fake)
+        d = tinytuya.Device('DEVICE_ID_HERE', '192.0.2.10', LOCAL_KEY, version=3.3)
+        self.addCleanup(d.close)
+
+        real_rb = fake.receive_bytes
+
+        def corrupt_first(data):
+            good = real_rb(data)
+            if len(fake.requests) == 1:
+                bad = bytearray(good)
+                bad[-5] ^= 0xFF
+                return bytes(bad)
+            return good
+        fake.receive_bytes = corrupt_first
+
+        with self.assertLogs(_xenon_mod.log, logging.DEBUG):
+            res = d.status()
+        self.assertEqual(res['dps'], {'1': True})
+        self.assertTrue(sockets[0].closed)
+        self.assertEqual(fake.connections, 2)
+
     def test_corrupt_gcm_tag_recovers_following_good_frame(self):
         if not HAS_GCM:
             self.skipTest('crypto backend has no GCM support')
@@ -4336,6 +4431,76 @@ class TestDecodeErrorClosesSocket(_WireTestCase):
         self.assertIs(d.socket, sockets[0])
         self.assertEqual(fake.connections, 1)
         self.assertEqual(len(fake.requests), 1)
+
+    def test_corrupt_55aa_crc_rejected_v33(self):
+        fake = FakeTuyaDevice(3.3, dps={'1': True})
+        self._attach_eof(fake)
+        d = tinytuya.Device('DEVICE_ID_HERE', '192.0.2.10', LOCAL_KEY, version=3.3,
+                            connection_retry_limit=1, send_retry_limit=0)
+        self.addCleanup(d.close)
+        d.set_retry(False)
+
+        real_rb = fake.receive_bytes
+
+        def corrupt_crc(data):
+            good = real_rb(data)
+            bad = bytearray(good)
+            bad[-5] ^= 0xFF
+            return bytes(bad)
+        fake.receive_bytes = corrupt_crc
+
+        with self.assertLogs(_xenon_mod.log, logging.DEBUG) as logs:
+            res = d.status()
+        self.assertEqual(res['Err'], str(ERR_PAYLOAD))
+        self.assertEqual(sum(1 for r in logs.records if r.exc_info and 'CRC/HMAC check failed' in str(r.exc_info[1])), 1)
+
+    def test_corrupt_55aa_hmac_rejected_v34(self):
+        fake = FakeTuyaDevice(3.4, dps={'1': True})
+        self._attach_eof(fake)
+        d = tinytuya.Device('DEVICE_ID_HERE', '192.0.2.10', LOCAL_KEY, version=3.4,
+                            persist=True, connection_retry_limit=1, send_retry_limit=0)
+        self.addCleanup(d.close)
+
+        res1 = d.status()
+        self.assertEqual(res1['dps'], {'1': True})
+
+        real_rb = fake.receive_bytes
+
+        def corrupt_hmac(data):
+            good = real_rb(data)
+            bad = bytearray(good)
+            bad[-5] ^= 0xFF
+            return bytes(bad)
+        fake.receive_bytes = corrupt_hmac
+        d.set_retry(False)
+
+        with self.assertLogs(_xenon_mod.log, logging.DEBUG) as logs:
+            res2 = d.status()
+        self.assertEqual(res2['Err'], str(ERR_PAYLOAD))
+        self.assertEqual(sum(1 for r in logs.records if r.exc_info and 'CRC/HMAC check failed' in str(r.exc_info[1])), 1)
+
+    def test_corrupt_55aa_crc_closes_socket_and_retries(self):
+        fake = FakeTuyaDevice(3.3, dps={'1': True})
+        sockets = self._attach_eof(fake)
+        d = tinytuya.Device('DEVICE_ID_HERE', '192.0.2.10', LOCAL_KEY, version=3.3)
+        self.addCleanup(d.close)
+
+        real_rb = fake.receive_bytes
+
+        def corrupt_first(data):
+            good = real_rb(data)
+            if len(fake.requests) == 1:
+                bad = bytearray(good)
+                bad[-5] ^= 0xFF
+                return bytes(bad)
+            return good
+        fake.receive_bytes = corrupt_first
+
+        with self.assertLogs(_xenon_mod.log, logging.DEBUG):
+            res = d.status()
+        self.assertEqual(res['dps'], {'1': True})
+        self.assertTrue(sockets[0].closed)
+        self.assertEqual(fake.connections, 2)
 
     def test_decode_error_leaves_new_socket_alone_when_persist_cleared(self):
         fake = FakeTuyaDevice(3.3, dps={'1': True})

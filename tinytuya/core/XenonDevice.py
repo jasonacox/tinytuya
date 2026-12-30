@@ -604,9 +604,13 @@ class XenonDevice(object):
         msg = unpack_message(data, header=header, hmac_key=hmac_key, no_retcode=no_retcode)
         # For 6699/GCM frames a failed authentication tag means the payload is
         # undecryptable ciphertext; reject the frame instead of feeding garbage
-        # to the decoder.  DecodeError is handled by the caller's retry logic.
+        # to the decoder.  For 55AA frames, crc_good=False means a failed CRC32
+        # (v3.1-3.3) or HMAC-SHA256 (v3.4) check.  DecodeError is handled by the
+        # caller's retry logic.
         if msg.prefix == H.PREFIX_6699_VALUE and not msg.crc_good:
             raise DecodeError('GCM authentication failed - frame rejected')
+        if not msg.crc_good:
+            raise DecodeError('CRC/HMAC check failed - frame rejected')
         return msg
 
     # similar to _send_receive() but never retries sending and does not decode the response

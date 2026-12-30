@@ -640,9 +640,14 @@ class Monitor:
             return
 
         # For 6699/GCM frames a failed authentication tag means the payload is
-        # undecryptable ciphertext; drop the frame instead of decoding garbage.
-        if msg.prefix == H.PREFIX_6699_VALUE and not msg.crc_good:
-            log.debug('Monitor: GCM authentication failed for %s - frame dropped', device.id)
+        # undecryptable ciphertext; for 55AA frames, crc_good=False means a
+        # failed CRC32 (v3.1-3.3) or HMAC-SHA256 (v3.4) check.  Drop the frame
+        # instead of decoding unauthenticated/corrupt data.
+        if not msg.crc_good:
+            if msg.prefix == H.PREFIX_6699_VALUE:
+                log.debug('Monitor: GCM authentication failed for %s - frame dropped', device.id)
+            else:
+                log.debug('Monitor: CRC/HMAC check failed for %s - frame dropped', device.id)
             return
 
         # Null payload — heartbeat ack, etc.
