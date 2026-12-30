@@ -132,6 +132,8 @@ class Cloud(object):
         # Set hostname based on apiRegion
         if apiRegion is None:
             apiRegion = self.apiRegion
+        if apiRegion is None:
+            raise TypeError('Tuya Cloud region required')
         self.apiRegion = apiRegion.lower()
         self.urlhost = "openapi.tuyacn.com"          # China Data Center
         if self.apiRegion == "us" or self.apiRegion == "az":
@@ -395,6 +397,9 @@ class Cloud(object):
             else:
                 log.debug( 'Cloud response: %r', result )
 
+            if not isinstance(result, dict):
+                return None
+
             # format it the same as before, basically just moves result->devices into result
             for i in result:
                 if i == 'result':
@@ -411,6 +416,8 @@ class Cloud(object):
                         has_more = result[i]['has_more']
                 else:
                     our_result[i] = result[i]
+            # a garbled page has no 'success': do not keep the value from the page before it
+            our_result['success'] = result.get('success', False)
 
         our_result['fetches'] = fetches
         our_result['total'] = total
@@ -465,6 +472,11 @@ class Cloud(object):
                 # Use UID to get list of all Devices for User
                 uri = 'users/%s/devices' % uid
                 json_run = self._tuyaplatform(uri)
+                if not json_run or not isinstance(json_run, dict):
+                    return self.error or error_json(
+                        ERR_CLOUD,
+                        "Unable to get device list"
+                    )
                 # merge the dicts
                 for k in json_run:
                     if (k not in json_data) or (k != 'result'):
@@ -473,8 +485,17 @@ class Cloud(object):
                     else:
                         # merge 'result' keys
                         json_data[k] += json_run[k]
+                if not json_run.get('success', False):
+                    # keep this error: a later account would replace it
+                    json_data['success'] = False
+                    break
         else:
             json_data = self._get_all_devices()
+            if not isinstance(json_data, dict):
+                return self.error or error_json(
+                    ERR_CLOUD,
+                    "Unable to get device list"
+                )
             users = {}
             # loop through all devices and build a list of user IDs
             for dev in json_data['result']:
@@ -485,12 +506,21 @@ class Cloud(object):
                 # this also gets us the gateway_id for child devices
                 for uid in users.keys():
                     json_data2 = self._get_all_devices( uid=uid )
+                    failed = not isinstance(json_data2, dict)
+                    if not failed and not json_data2.get('success', False):
+                        # the list is still good if it already has this user's local keys
+                        failed = any(dev.get('uid') == uid and not dev.get('local_key') for dev in json_data['result'])
+                    if failed:
+                        return self.error or error_json(
+                            ERR_CLOUD,
+                            "Unable to get device list"
+                        )
                     self._update_device_list( json_data['result'], json_data2['result'] )
 
         if verbose:
             return json_data
-        elif not json_data or 'result' not in json_data:
-            return error_json(
+        elif not json_data or 'result' not in json_data or not json_data.get('success', False):
+            return self.error or error_json(
                 ERR_CLOUD,
                 "Unable to get device list"
             )
@@ -565,7 +595,7 @@ class Cloud(object):
             uri = 'devices/factory-infos?device_ids=%s' % (",".join(devices[:50]))
             result = self._tuyaplatform(uri)
             log.debug( json.dumps( result, indent=2 ) )
-            if 'result' in result:
+            if isinstance(result, dict) and 'result' in result and result['result']:
                 for dev in result['result']:
                     if 'id' in dev:
                         dev_id = dev['id']

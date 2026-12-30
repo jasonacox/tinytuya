@@ -420,6 +420,61 @@ class TestXenonDevice(unittest.TestCase):
         self.assertEqual(d.white_percentage(), (None, None))
 
 
+class TestDecodePayloadNonDict(unittest.TestCase):
+    def _make_v34_device(self):
+        d = tinytuya.OutletDevice('DEVICE_ID_HERE', 'IP_ADDRESS_HERE', LOCAL_KEY)
+        d.set_version(3.4)
+        return d
+
+    def _encrypt_v34(self, raw_bytes):
+        return mh.AESCipher(LOCAL_KEY.encode('latin1')).encrypt(raw_bytes, use_base64=False)
+
+    def test_decode_payload_non_dict_json(self):
+        d = self._make_v34_device()
+        for raw in (b'null', b'123', b'true', b'["data"]'):
+            with self.subTest(raw=raw):
+                result = d._decode_payload(self._encrypt_v34(raw))
+                self.assertIsInstance(result, dict)
+                self.assertEqual(result['Err'], str(ERR_JSON))
+                self.assertEqual(result['invalid_json'], raw.decode())
+
+    def test_decode_payload_non_dict_data_field(self):
+        d = self._make_v34_device()
+        cases = [
+            (b'{"data": null}', {'data': None}),
+            (b'{"data": 123}', {'data': 123}),
+            (b'{"data": ["dps"]}', {'data': ['dps']}),
+        ]
+        for raw, expected in cases:
+            with self.subTest(raw=raw):
+                result = d._decode_payload(self._encrypt_v34(raw))
+                self.assertEqual(result, expected)
+                self.assertNotIn('dps', result)
+
+    def test_decode_payload_v34_promotes_dps(self):
+        d = self._make_v34_device()
+        result = d._decode_payload(self._encrypt_v34(b'{"data": {"dps": {"1": true}}}'))
+        self.assertEqual(result['dps'], {'1': True})
+        self.assertEqual(result['data'], {'dps': {'1': True}})
+
+    def test_process_message_with_children_non_dict(self):
+        gw = self._make_v34_device()
+        child = tinytuya.OutletDevice('CHILD_ID_HERE', 'IP_ADDRESS_HERE', LOCAL_KEY, cid='child1', parent=gw)
+        self.assertIn('CHILD_ID_HERE', gw.children)
+        self.assertIs(gw.children['CHILD_ID_HERE'], child)
+
+        for raw in (b'null', b'123', b'["data"]'):
+            with self.subTest(raw=raw):
+                msg = mh.TuyaMessage(1, 0x08, 0, self._encrypt_v34(raw), 0, True, mh.H.PREFIX_55AA_VALUE, False)
+                result = gw._process_message(msg)
+                self.assertIsInstance(result, dict)
+                self.assertEqual(result['Err'], str(ERR_JSON))
+                self.assertEqual(result['invalid_json'], raw.decode())
+
+        msg = mh.TuyaMessage(1, 0x08, 0, self._encrypt_v34(b'{"data": null}'), 0, True, mh.H.PREFIX_55AA_VALUE, False)
+        self.assertEqual(gw._process_message(msg), {'data': None})
+
+
 def build_mock_rf():
     d = RFRemoteControlDevice('DEVICE_ID_HERE', 'IP_ADDRESS_HERE', LOCAL_KEY, control_type=1)
     d.set_version(3.3)
@@ -2716,6 +2771,60 @@ class TestScannerRobustness(unittest.TestCase):
         sent = mh.unpack_message(dev.sock.sendall.call_args.args[0], no_retcode=True)
         self.assertEqual((sent.cmd, dev.send_queue, dev.read), (tinytuya.DP_QUERY, [], True))
 
+    def test_poll_device_read_data_coalesced_6699_frames(self):
+        # v3.5 devices can coalesce a null ACK and status reply into one recv()
+        if not mh.AESCipher(LOCAL_KEY.encode('latin1')).CRYPTOLIB_HAS_GCM:
+            self.skipTest("crypto backend has no GCM support")
+        from tinytuya import scanner
+        options = {'connect_timeout': 3, 'data_timeout': 3, 'termcolors': scanner.TermColors(*tinytuya.termcolor(False)),
+                   'verbose': False, 'retries': 2, 'tuyadevices': [], 'keylist': []}
+        info = {'ip': '192.0.2.10', 'id': self.DEV_ID, 'gwId': self.DEV_ID, 'key': LOCAL_KEY,
+                'version': 3.5, 'productKey': 'p', 'dps': {}}
+        with patch.object(scanner.socket, 'socket', return_value=MagicMock()):
+            dev = scanner.PollDevice('192.0.2.10', info, options, False)
+        dev.sock = MagicMock()
+        dev.device = tinytuya.OutletDevice(self.DEV_ID, '192.0.2.10', LOCAL_KEY, version=3.5)
+        key = dev.device.local_key
+        ack_frame = mh.pack_message(
+            mh.TuyaMessage(1, tinytuya.DP_QUERY, 0, b'', 0, True, mh.H.PREFIX_6699_VALUE, b'\x00' * 12),
+            hmac_key=key,
+        )
+        status_frame = mh.pack_message(
+            mh.TuyaMessage(2, tinytuya.DP_QUERY, 0, b'{"dps":{"1":true}}', 0, True, mh.H.PREFIX_6699_VALUE, b'\x01' * 12),
+            hmac_key=key,
+        )
+        dev.sock.recv.return_value = b'\x00\xff' + ack_frame + status_frame
+        dev.read_data()
+        self.assertTrue(dev.finished)
+        self.assertEqual(dev.deviceinfo['err'], '')
+        self.assertEqual(dev.deviceinfo['dps'], {'dps': {'1': True}})
+
+    def test_force_scan_read_data_coalesced_6699_frames(self):
+        # advancing by header.total_length avoids false prefix matches inside an earlier 0x6699 frame
+        if not mh.AESCipher(LOCAL_KEY.encode('latin1')).CRYPTOLIB_HAS_GCM:
+            self.skipTest("crypto backend has no GCM support")
+        from tinytuya import scanner
+        dev = self._force_scanned_device()
+        dev.deviceinfo['version'] = 3.5
+        dev.device.set_version(3.5)
+        dev.device.local_key = LOCAL_KEY.encode('latin1')
+        dev.step = scanner.FSCAN_FINAL_POLL
+        key = dev.device.local_key
+        ack_frame = mh.pack_message(
+            mh.TuyaMessage(1, tinytuya.DP_QUERY, 0, b'', 0, True, mh.H.PREFIX_6699_VALUE,
+                           tinytuya.PREFIX_6699_BIN + b'\x00' * 8),
+            hmac_key=key,
+        )
+        status_frame = mh.pack_message(
+            mh.TuyaMessage(2, tinytuya.DP_QUERY, 0, b'{"dps":{"1":true,"2":false,"3":10}}', 0, True,
+                           mh.H.PREFIX_6699_VALUE, b'\x01' * 12),
+            hmac_key=key,
+        )
+        dev.sock.recv.return_value = ack_frame + status_frame
+        dev.read_data()
+        self.assertTrue(dev.remove)
+        self.assertIn("Status: {'1': True, '2': False, '3': 10}", dev.message)
+
     def test_socket_error_times_out_the_device_not_the_scan(self):
         # e.g. a v3.4/3.5 device drops the connection during key negotiation
         from tinytuya import scanner
@@ -2843,6 +2952,50 @@ class TestScannerRobustness(unittest.TestCase):
         self.assertEqual(len(created_exc), 3)
         for s in created_exc:
             s.close.assert_called_once()
+
+    def test_devices_skips_malformed_udp_json(self):
+        from tinytuya import scanner
+        for raw_json in (b'null', b'[]', b'123', b'{"gwId": null}', b'{"gwId": 5}'):
+            with self.subTest(raw_json=raw_json):
+                udp, tcp = MagicMock(), MagicMock()
+                udp.recvfrom.return_value = (b'packet', ('192.0.2.11', scanner.UDPPORT))
+                delivered = []
+
+                def select_once(read_socks, write_socks, error_socks, timeout):
+                    if not delivered and read_socks:
+                        delivered.append(True)
+                        return ([read_socks[0]], [], [])
+                    return ([], [], [])
+
+                with patch.object(scanner.socket, 'socket', side_effect=lambda *a, **k: tcp if a[1:2] == (scanner.socket.SOCK_STREAM,) else udp), \
+                        patch.object(scanner.select, 'select', side_effect=select_once), \
+                        patch.object(scanner, 'get_ip_to_broadcast', return_value={}), \
+                        patch.object(scanner, 'send_discovery_request'), \
+                        patch.object(scanner, 'save_snapshotfile'), \
+                        patch.object(scanner, 'DEVICEFILE', '/nonexistent/tinytuya-test-devices.json'), \
+                        patch.object(tinytuya, 'decrypt_udp', return_value=raw_json), \
+                        patch.object(scanner.time, 'sleep'):
+                    result = scanner.devices(color=False, tuyadevices=[], scantime=0.1)
+                self.assertEqual(result, {})
+
+    def test_snapshotjson_handles_missing_and_none_name(self):
+        import io
+        from contextlib import redirect_stdout
+        from tinytuya import scanner
+        snapshot_data = {
+            'devices': [
+                {'id': 'a' * 20, 'ip': '192.0.2.10', 'name': None},
+                {'id': 'b' * 20, 'ip': '192.0.2.11'},
+                {'id': 'c' * 20, 'ip': '192.0.2.12', 'name': 'Lamp'},
+            ]
+        }
+        out = io.StringIO()
+        with patch.object(scanner, 'load_snapshotfile', return_value=snapshot_data), \
+                patch.object(scanner, 'devices', return_value={}), \
+                redirect_stdout(out):
+            scanner.snapshotjson()
+        parsed = json.loads(out.getvalue())
+        self.assertEqual([d['id'] for d in parsed['devices']], ['a' * 20, 'b' * 20, 'c' * 20])
 
 
 # ---------------------------------------------------------------------------
@@ -3485,6 +3638,26 @@ class TestWireBehavior(_WireTestCase):
                 self.assertEqual(fake.children['15 87 03 B7'], {'3': 100, '2': 50})
                 for _, request in fake.requests:
                     self.assertEqual(request.get('cid') or request['data']['cid'], '15 87 03 B7')
+
+
+class TestStatusNonDictWire(_WireTestCase):
+    """End-to-end Device.status() must not crash on non-dict JSON or non-dict data."""
+
+    def test_status_non_dict_json_returns_err_json(self):
+        d, fake = self.make(3.4)
+        for raw in (b'123', b'null'):
+            with self.subTest(raw=raw):
+                fake.raw_reply = raw
+                result = d.status()
+                self.assertIsInstance(result, dict)
+                self.assertEqual(result['Err'], str(ERR_JSON))
+                self.assertEqual(result['invalid_json'], raw.decode())
+
+    def test_status_non_dict_data_field_returns_cleanly(self):
+        d, fake = self.make(3.4)
+        fake.raw_reply = b'{"data": null}'
+        result = d.status()
+        self.assertEqual(result, {'data': None})
 
 
 class TestSendRetryLimitWire(_WireTestCase):
@@ -4731,6 +4904,165 @@ class TestCloud(unittest.TestCase):
         self.assertEqual(result['Err'], str(tinytuya.ERR_CLOUD))
         self.assertIn('permission deny', result['Payload'])
 
+    def test_setregion_none(self):
+        c = self.start(TOKEN_REPLY)
+        c.apiRegion = None
+        with self.assertRaises(TypeError):
+            c.setregion(None)
+        with self.assertRaises(TypeError):
+            tinytuya.Cloud(apiKey=API_KEY, apiSecret=API_SECRET, initial_token='TOKEN1')
+
+    def test_get_hw_addresses_none_response(self):
+        c = self.start(TOKEN_REPLY, TOKEN_INVALID, {'success': False, 'msg': 'sign invalid'})
+        maclist = {}
+        c._get_hw_addresses(maclist, ['dev1'])
+        self.assertEqual(maclist, {})
+
+    def test_get_all_devices_none_response(self):
+        c = self.start(TOKEN_REPLY, TOKEN_INVALID, {'success': False, 'msg': 'sign invalid'})
+        self.assertIsNone(c._get_all_devices())
+        c2 = self.start(
+            TOKEN_REPLY,
+            {'success': True, 'result': {'devices': [{'id': 'dev1'}], 'has_more': True, 'last_row_key': 'k1', 'total': 2}},
+            TOKEN_INVALID,
+            {'success': False, 'msg': 'sign invalid'},
+        )
+        self.assertIsNone(c2._get_all_devices())
+
+    def test_getdevices_none_response(self):
+        c = self.start(TOKEN_REPLY, {'success': True, 'result': {'uid': 'u1'}},
+                       TOKEN_INVALID, {'success': False, 'msg': 'sign invalid'}, apiDeviceID='dev1')
+        result = c.getdevices()
+        self.assertIsInstance(result, dict)
+        self.assertEqual(result['Err'], str(tinytuya.ERR_CLOUDTOKEN))
+        c2 = self.start(TOKEN_REPLY, {'success': True, 'result': {'uid': 'u1'}},
+                        TOKEN_INVALID, {'success': False, 'msg': 'sign invalid'}, apiDeviceID='dev1')
+        result_verbose = c2.getdevices(verbose=True)
+        self.assertIsInstance(result_verbose, dict)
+        self.assertEqual(result_verbose['Err'], str(tinytuya.ERR_CLOUDTOKEN))
+        c3 = self.start(TOKEN_REPLY, TOKEN_INVALID, {'success': False, 'msg': 'sign invalid'})
+        c3.use_old_device_list = False
+        result3 = c3.getdevices()
+        self.assertIsInstance(result3, dict)
+        self.assertEqual(result3['Err'], str(tinytuya.ERR_CLOUDTOKEN))
+        c4 = self.start(
+            TOKEN_REPLY,
+            {'success': True, 'result': {'devices': [{'id': 'dev1', 'uid': 'u1'}], 'has_more': False, 'total': 1}},
+            TOKEN_INVALID,
+            {'success': False, 'msg': 'sign invalid'},
+        )
+        c4.use_old_device_list = False
+        result4 = c4.getdevices()
+        self.assertIsInstance(result4, dict)
+        self.assertEqual(result4['Err'], str(tinytuya.ERR_CLOUDTOKEN))
+
+    def test_getdevices_denied_second_account(self):
+        c = self.start(
+            TOKEN_REPLY,
+            {'success': True, 'result': {'uid': 'u1'}},
+            {'success': True, 'result': {'uid': 'u2'}},
+            {'success': True, 'result': {'uid': 'u3'}},
+            {'success': True, 'result': [{'id': 'dev1', 'name': 'Lamp', 'local_key': 'key1', 'product_id': 'p1'}]},
+            {'success': False, 'code': 1106, 'msg': 'permission deny'},
+            apiDeviceID='dev1, dev2, dev3',
+        )
+        c.use_old_device_list = True
+        result = c.getdevices()
+        self.assertIsInstance(result, dict)
+        self.assertEqual(result['Err'], str(tinytuya.ERR_CLOUD))
+        # u3 must not be queried after u2 fails
+        paths = [urlsplit(call.url).path for call in self.server.calls[1:]]
+        self.assertEqual(paths, [
+            '/v1.0/devices/dev1', '/v1.0/devices/dev2', '/v1.0/devices/dev3',
+            '/v1.0/users/u1/devices', '/v1.0/users/u2/devices',
+        ])
+
+    def test_getdevices_denied_page(self):
+        denied = {'success': False, 'code': 1106, 'msg': 'permission deny'}
+        c = self.start(TOKEN_REPLY, dict(denied))
+        result = c.getdevices()
+        self.assertIsInstance(result, dict)
+        self.assertEqual(result['Err'], str(tinytuya.ERR_CLOUD))
+        c2 = self.start(TOKEN_REPLY, dict(denied))
+        raw = c2.getdevices(verbose=True)
+        self.assertIsInstance(raw, dict)
+        self.assertFalse(raw['success'])
+        self.assertEqual(raw['code'], 1106)
+        self.assertEqual(raw['msg'], 'permission deny')
+
+    def test_getdevices_keeps_list_when_uid_fetch_is_denied(self):
+        # the per-user fetch only adds details, and needs its own API permission
+        for verbose in (False, True):
+            c = self.start(
+                TOKEN_REPLY,
+                {'success': True, 'result': {'devices': [{'id': 'dev1', 'uid': 'u1', 'local_key': 'key1'}], 'has_more': False, 'total': 1}},
+                {'success': False, 'code': 1106, 'msg': 'permission deny'},
+            )
+            c.use_old_device_list = False
+            c._get_hw_addresses = MagicMock()
+            with self.subTest(verbose=verbose):
+                result = c.getdevices(verbose=verbose)
+                devices = result['result'] if verbose else result
+                self.assertEqual([d['id'] for d in devices], ['dev1'])
+                self.assertEqual(devices[0]['local_key' if verbose else 'key'], 'key1')
+
+    def test_getdevices_error_json_second_account_old_list(self):
+        err = tinytuya.error_json(tinytuya.ERR_CLOUD, 'second account failed')
+        c = self.start(
+            TOKEN_REPLY,
+            {'success': True, 'result': {'uid': 'u1'}},
+            {'success': True, 'result': {'uid': 'u2'}},
+            {'success': True, 'result': {'uid': 'u3'}},
+            {'success': True, 'result': [{'id': 'dev1', 'name': 'Lamp', 'local_key': 'key1', 'product_id': 'p1'}]},
+            dict(err),
+            apiDeviceID='dev1, dev2, dev3',
+        )
+        c.use_old_device_list = True
+        result = c.getdevices()
+        self.assertIsInstance(result, dict)
+        self.assertEqual(result['Err'], str(tinytuya.ERR_CLOUD))
+        # u3 must not be queried after u2 fails
+        paths = [urlsplit(call.url).path for call in self.server.calls[1:]]
+        self.assertEqual(paths, [
+            '/v1.0/devices/dev1', '/v1.0/devices/dev2', '/v1.0/devices/dev3',
+            '/v1.0/users/u1/devices', '/v1.0/users/u2/devices',
+        ])
+
+    def test_getdevices_error_json_second_account_new_list(self):
+        err = tinytuya.error_json(tinytuya.ERR_CLOUD, 'second account failed')
+        c = self.start(
+            TOKEN_REPLY,
+            {'success': True, 'result': {'devices': [{'id': 'dev1', 'uid': 'u1'}, {'id': 'dev2', 'uid': 'u2'}], 'has_more': False, 'total': 2}},
+            {'success': True, 'result': {'list': [{'id': 'dev1', 'name': 'Lamp', 'local_key': 'key1', 'product_id': 'p1'}], 'has_more': False, 'total': 1}},
+            dict(err),
+        )
+        c.use_old_device_list = False
+        result = c.getdevices()
+        self.assertIsInstance(result, dict)
+        self.assertEqual(result['Err'], str(tinytuya.ERR_CLOUD))
+
+    def test_getdevices_denied_uid_fetch_without_local_key(self):
+        c = self.start(
+            TOKEN_REPLY,
+            {'success': True, 'result': {'devices': [{'id': 'dev1', 'uid': 'u1'}], 'has_more': False, 'total': 1}},
+            {'success': False, 'code': 1106, 'msg': 'permission deny'},
+        )
+        c.use_old_device_list = False
+        result = c.getdevices()
+        self.assertIsInstance(result, dict)
+        self.assertEqual(result['Err'], str(tinytuya.ERR_CLOUD))
+
+    def test_getdevices_garbled_second_page(self):
+        c = self.start(
+            TOKEN_REPLY,
+            {'success': True, 'result': {'devices': [{'id': 'dev1', 'uid': 'u1', 'local_key': 'key1'}], 'has_more': True, 'total': 2, 'last_row_key': 'x'}},
+            tinytuya.error_json(tinytuya.ERR_CLOUD, 'invalid response'),
+            {'success': True, 'result': {'list': [], 'has_more': False, 'total': 0}},
+        )
+        result = c.getdevices()
+        self.assertIsInstance(result, dict)
+        self.assertEqual(result['Err'], str(tinytuya.ERR_CLOUD))
+
     def test_getdevicelog_follows_pages(self):
         c = self.start(
             TOKEN_REPLY,
@@ -4778,6 +5110,59 @@ class TestCloud(unittest.TestCase):
         self.assertIsNone(res)
         self.assertEqual(c.error['Err'], str(tinytuya.ERR_CLOUD))
         self.assertIn('conn refused', c.error['Payload'])
+
+
+class TestCliNoneGuards(unittest.TestCase):
+    """Regression tests for None/non-dict guards in tinytuya.cli."""
+
+    def test_build_device_skips_none_name(self):
+        import argparse
+        import os
+        import tempfile
+        from tinytuya import cli
+
+        devices = [
+            {'name': None, 'id': 'dev1', 'key': LOCAL_KEY, 'ip': '192.0.2.1', 'version': '3.3'},
+            {'name': 'LivingRoom', 'id': 'dev2', 'key': LOCAL_KEY, 'ip': '192.0.2.2', 'version': '3.3'},
+        ]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            devices_path = os.path.join(tmpdir, 'devices.json')
+            with open(devices_path, 'w') as f:
+                json.dump(devices, f)
+            args = argparse.Namespace(
+                id=None, key=None, ip=None, dev_version=None,
+                device_file=devices_path, name='livingroom',
+            )
+            dev = cli._build_device(args)
+        self.assertEqual(dev.id, 'dev2')
+        self.assertEqual(dev.address, '192.0.2.2')
+
+    def test_run_device_command_get_with_none_dps(self):
+        import argparse
+        import io
+        from contextlib import redirect_stdout
+        from tinytuya import cli
+
+        mock_dev = MagicMock()
+        mock_dev.status.return_value = {'dps': None}
+
+        # Without --dps: prints full status JSON cleanly
+        args_no_dps = argparse.Namespace(command='get', dps=None)
+        buf = io.StringIO()
+        with patch.object(cli, '_build_device', return_value=mock_dev), redirect_stdout(buf):
+            cli._run_device_command(args_no_dps)
+        self.assertEqual(json.loads(buf.getvalue()), {'dps': None})
+
+        # With --dps: reports missing DPS cleanly instead of raising TypeError/AttributeError
+        args_with_dps = argparse.Namespace(command='get', dps=1)
+        buf = io.StringIO()
+        with patch.object(cli, '_build_device', return_value=mock_dev), redirect_stdout(buf):
+            with self.assertRaises(SystemExit) as ctx:
+                cli._run_device_command(args_with_dps)
+        self.assertEqual(ctx.exception.code, 1)
+        output = buf.getvalue()
+        self.assertIn('Error: DPS 1 not found in device response.', output)
+        self.assertIn('Available DPS keys: []', output)
 
 
 # ---------------------------------------------------------------------------
