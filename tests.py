@@ -899,6 +899,12 @@ class TestWiFiDualMeterStatusData(unittest.TestCase):
         printed = {next(iter(c.args[0])) for c in out.call_args_list}
         self.assertEqual(printed, {v['name'] + '_raw' for v in d.dps_data.values()})
 
+    def test_print_all_skips_values_the_meter_does_not_report(self):
+        d = WiFiDualMeterDevice('DEVICE_ID_HERE', 'IP_ADDRESS_HERE', LOCAL_KEY, version=3.3)
+        with patch('builtins.print') as out:
+            d.print_all({'dps': {'101': 1234}})
+        out.assert_called_once_with({'power_a_raw': 123.4, 'power_a_fmt': '123.4 W'})
+
     def test_get_value_frequency_calibration(self):
         d = WiFiDualMeterDevice('DEVICE_ID_HERE', 'IP_ADDRESS_HERE', LOCAL_KEY, version=3.3)
         d.status = MagicMock()
