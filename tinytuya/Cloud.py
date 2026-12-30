@@ -933,7 +933,7 @@ class Cloud(object):
             # (not with getdps(), which drops the error code checked below)
             result = self._get_specifications(deviceid)
 
-            if result:
+            if isinstance(result, dict):
                 if result.get('success') and 'result' in result:
                     result = result['result']
                     dps = {}

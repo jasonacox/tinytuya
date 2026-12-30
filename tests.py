@@ -4785,6 +4785,11 @@ class TestCloud(unittest.TestCase):
         self.assertEqual(c.getmapping('p2', 'dev2'), {})
         self.assertEqual(c.mappings['p2'], {})
 
+    def test_getmapping_returns_none_on_a_reply_that_is_not_a_dict(self):
+        c = self.start(TOKEN_REPLY, 'garbled', {'success': True, 'result': {}})
+        self.assertIsNone(c.getmapping('PID', 'DEVID'))
+        self.assertEqual(c.getmapping('PID', 'DEVID'), {})  # not cached, so the next call asks again
+
     def test_getmapping_returns_none_on_other_cloud_error(self):
         c = self.start(TOKEN_REPLY, {'success': False, 'code': 1106, 'msg': 'permission deny'})
         self.assertIsNone(c.getmapping('p3', 'dev3'))
