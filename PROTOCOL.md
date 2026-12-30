@@ -640,7 +640,7 @@ TinyTuya sets `self.dev_type` and rebuilds internal payload dictionary according
 ## Receiving & Decoding Summary
 1. Frame located by prefix (55AA or 6699).
 2. Header parsed (length validated).
-3. For 6699: Extract IV, decrypt+auth (AES-GCM) using session key; for 55AA: payload + CRC/HMAC validated, decrypt if needed (version dependent).
+3. For 6699: Extract IV, decrypt+auth (AES-GCM) using session key; for 55AA: payload + CRC/HMAC validated, decrypt if needed (version dependent). A reply that fails its CRC, HMAC or GCM check is rejected (`XenonDevice._receive_frame`) or dropped (`Monitor`).
 4. Strip retcode (if present / 55AA always device->client; 6699 inside decrypted area).
 5. Remove headers in order:
    * 3.1 CONTROL: strip `3.1` + MD5 slice.
