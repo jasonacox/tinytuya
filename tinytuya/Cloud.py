@@ -46,10 +46,8 @@ from .core import * # pylint: disable=W0401, W0614
 #             Cloud Classes and Functions
 ########################################################
 
-CLOUD_TIMEOUT = 15
-
 class Cloud(object):
-    def __init__(self, apiRegion=None, apiKey=None, apiSecret=None, apiDeviceID=None, new_sign_algorithm=True, initial_token=None, configFile=CONFIGFILE, **extrakw):
+    def __init__(self, apiRegion=None, apiKey=None, apiSecret=None, apiDeviceID=None, new_sign_algorithm=True, initial_token=None, configFile=CONFIGFILE, timeout=15, **extrakw):
         """
         Tuya Cloud IoT Platform Access
 
@@ -61,6 +59,7 @@ class Cloud(object):
             new_sign_algorithm (bool, optional): Use new sign algorithm for API requests. Default: True.
             initial_token (str, optional): The auth token from a previous run. It will be refreshed if expired.
             configFile (str, optional): Path to the config file to use for credentials. Default: 'tinytuya.json'.
+            timeout: Seconds to wait for Tuya Cloud to connect or send data.  Default 15.
             **extrakw: Additional keyword arguments for future compatibility.
 
         If apiKey or apiSecret are not provided, credentials will be loaded from the config file.
@@ -101,7 +100,7 @@ class Cloud(object):
         self.server_time_offset = 0
         self.use_old_device_list = True
         self.mappings = None
-        self.timeout = extrakw.get('timeout', CLOUD_TIMEOUT)
+        self.timeout = timeout
 
         if (not apiKey) or (not apiSecret):
             try:
@@ -248,11 +247,11 @@ class Cloud(object):
                 )
         except requests.exceptions.RequestException as err:
             log.debug("Cloud _tuyaplatform() request failed: %r", err)
-            self.error = error_json(
-                ERR_CLOUD,
-                "Error calling Tuya Cloud: %r" % err,
-            )
-            return None
+            why = 'timed out' if isinstance(err, requests.exceptions.Timeout) else 'connection failed'
+            msg = 'Unable to reach Tuya Cloud at %s (%s). Check your internet connection.' % (self.urlhost, why)
+            self.error = error_json(ERR_CLOUD, msg)
+            # same shape as a request Tuya Cloud denies, so every caller passes the reason on
+            return {'success': False, 'msg': msg}
 
         # Check to see if token is expired
         if "token invalid" in response.text:

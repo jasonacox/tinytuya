@@ -5098,18 +5098,16 @@ class TestCloud(unittest.TestCase):
         self.assertEqual(self.server.calls[0].timeout, 5)
         self.assertEqual(self.server.calls[1].timeout, 5)
 
-    def test_request_exception_sets_error_and_returns_none(self):
-        c = self.start(TOKEN_REPLY, _cloud_mod.requests.exceptions.Timeout('timed out'))
-        res = c._tuyaplatform('devices/DEVID/status')
-        self.assertIsNone(res)
-        self.assertEqual(c.error['Err'], str(tinytuya.ERR_CLOUD))
-        self.assertIn('timed out', c.error['Payload'])
-
-        c = self.start(TOKEN_REPLY, _cloud_mod.requests.exceptions.ConnectionError('conn refused'))
-        res = c._tuyaplatform('iot-03/devices/DEVID/commands', action='POST', post={'commands': []})
-        self.assertIsNone(res)
-        self.assertEqual(c.error['Err'], str(tinytuya.ERR_CLOUD))
-        self.assertIn('conn refused', c.error['Payload'])
+    def test_unreachable_cloud_says_so_everywhere(self):
+        rx = _cloud_mod.requests.exceptions
+        for exc, why in ((rx.Timeout('x'), 'timed out'), (rx.ConnectionError('x'), 'connection failed')):
+            with self.subTest(why=why):
+                self.assertIn(why, self.start(exc).error['Payload'])
+                self.assertIn(why, self.start(TOKEN_REPLY, exc).getstatus('DEVID')['Payload'])
+                self.assertIn(why, self.start(TOKEN_REPLY, exc).getdevices()['Payload'])
+                reply = self.start(TOKEN_REPLY, exc).cloudrequest('/v1.0/x')
+                self.assertFalse(reply['success'])
+                self.assertIn('Check your internet connection', reply['msg'])
 
 
 class TestCliNoneGuards(unittest.TestCase):
