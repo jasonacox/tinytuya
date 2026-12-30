@@ -2424,6 +2424,152 @@ class TestServerStaticFiles(unittest.TestCase):
         self.assertEqual(self.get_static(self.web, '/creds.json'), (None, None))
 
 
+class TestServerListenHostAndAuth(unittest.TestCase):
+    """server/server.py LISTEN_HOST binding and optional API_KEY authentication."""
+
+    @classmethod
+    def setUpClass(cls):
+        import ast, os
+        cls.server_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'server', 'server.py')
+        cls.tree = ast.parse(open(cls.server_path, encoding='utf-8').read())
+
+    def _load_env_vars(self, env_dict):
+        import ast
+        assigns = [
+            n for n in self.tree.body
+            if isinstance(n, ast.Assign)
+            and any(isinstance(t, ast.Name) and t.id in ('LISTEN_HOST', 'API_KEY') for t in n.targets)
+        ]
+        code = compile(ast.Module(body=assigns, type_ignores=[]), self.server_path, 'exec')
+        ns = {'os': type('FakeOS', (), {'getenv': staticmethod(lambda k, d=None: env_dict.get(k, d))})}
+        exec(code, ns)
+        return ns['LISTEN_HOST'], ns['API_KEY']
+
+    def _load_handler_and_api(self, listen_host='', api_key='', web_root=''):
+        import ast, hmac, json, os, logging
+        from http.server import BaseHTTPRequestHandler
+        nodes = [
+            n for n in self.tree.body
+            if (isinstance(n, ast.FunctionDef) and n.name in ('get_static', 'api'))
+            or (isinstance(n, ast.ClassDef) and n.name == 'handler')
+        ]
+        code = compile(ast.Module(body=nodes, type_ignores=[]), self.server_path, 'exec')
+        ns = {
+            'os': os,
+            'json': json,
+            'hmac': hmac,
+            'BaseHTTPRequestHandler': BaseHTTPRequestHandler,
+            'LISTEN_HOST': listen_host,
+            'API_KEY': api_key,
+            'web_root': web_root,
+            'deviceslist': {'dev1': {'name': 'Plug'}},
+            'serverstats': {'errors': 0, 'gets': 0},
+            'running': False,
+            'log': logging.getLogger('test.server'),
+            'retrytimer': 0,
+            'retrydevices': {},
+            'cloudconfig': {},
+            'forcescan': False,
+            'forcescandone': False,
+            'cloudcreds': False,
+            'cloudsync': False,
+            'cloudsyncdone': False,
+            'tuyadevices': [],
+            'newdevices': [],
+        }
+        exec(code, ns)
+        return ns
+
+    def _invoke(self, ns, method, path, headers=None):
+        import io
+        from email.message import Message
+        h_cls = ns['handler']
+        h = h_cls.__new__(h_cls)
+        h.path = path
+        msg = Message()
+        for k, v in (headers or {}).items():
+            msg[k] = v
+        h.headers = msg
+        h.wfile = io.BytesIO()
+        status = []
+        resp_headers = {}
+        h.send_response = lambda code: status.append(code)
+        h.send_header = lambda k, v: resp_headers.__setitem__(k, v)
+        h.end_headers = lambda: None
+        getattr(h, method)()
+        return status[0], resp_headers, h.wfile.getvalue()
+
+    def test_env_defaults_and_overrides(self):
+        self.assertEqual(self._load_env_vars({}), ('', ''))
+        self.assertEqual(self._load_env_vars({'LISTEN_HOST': '127.0.0.1', 'API_KEY': 'k1'}), ('127.0.0.1', 'k1'))
+        self.assertEqual(
+            self._load_env_vars({'TINYTUYA_API_KEY': 'k2', 'API_KEY': 'k1'}),
+            ('', 'k2'),
+        )
+
+    def test_api_passes_listen_host_to_threading_http_server(self):
+        import io
+        from contextlib import redirect_stdout
+        bound = []
+
+        class FakeServer:
+            def __init__(self, addr, req_handler):
+                bound.append((addr, req_handler))
+            def __enter__(self):
+                return self
+            def __exit__(self, exc_type, exc_val, exc_tb):
+                return False
+
+        ns = self._load_handler_and_api(listen_host='127.0.0.1')
+        ns['ThreadingHTTPServer'] = FakeServer
+        with redirect_stdout(io.StringIO()):
+            ns['api'](8888)
+        self.assertEqual(bound, [(('127.0.0.1', 8888), ns['handler'])])
+
+    def test_auth_disabled_when_api_key_empty(self):
+        import json
+        ns = self._load_handler_and_api(api_key='')
+        code, _, body = self._invoke(ns, 'do_GET', '/devices')
+        self.assertEqual(code, 200)
+        self.assertEqual(json.loads(body.decode('utf-8')), {'dev1': {'name': 'Plug'}})
+        code, _, _ = self._invoke(ns, 'do_POST', '/')
+        self.assertEqual(code, 200)
+
+    def test_auth_enforced_when_api_key_set(self):
+        import json, os, tempfile
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with open(os.path.join(tmpdir, 'index.html'), 'wb') as f:
+                f.write(b'<html>ui</html>')
+            ns = self._load_handler_and_api(api_key='secret-key', web_root=tmpdir)
+
+            # Unauthenticated API GET and POST return 401 and do not touch stats
+            for method, path in (('do_GET', '/devices'), ('do_POST', '/')):
+                code, _, body = self._invoke(ns, method, path)
+                self.assertEqual(code, 401)
+                self.assertEqual(json.loads(body.decode('utf-8')), {'Error': 'Unauthorized'})
+            self.assertEqual(ns['serverstats']['gets'], 0)
+
+            # Wrong credentials return 401
+            for hdrs in ({'Authorization': 'Bearer wrong'}, {'X-API-Key': 'wrong'}):
+                code, _, body = self._invoke(ns, 'do_GET', '/devices', hdrs)
+                self.assertEqual(code, 401)
+                self.assertEqual(json.loads(body.decode('utf-8')), {'Error': 'Unauthorized'})
+
+            # Valid Bearer or X-API-Key succeeds on GET and POST
+            for hdrs in ({'Authorization': 'Bearer secret-key'}, {'X-API-Key': 'secret-key'}):
+                code, _, body = self._invoke(ns, 'do_GET', '/devices', hdrs)
+                self.assertEqual(code, 200)
+                self.assertEqual(json.loads(body.decode('utf-8')), {'dev1': {'name': 'Plug'}})
+                code, _, _ = self._invoke(ns, 'do_POST', '/', hdrs)
+                self.assertEqual(code, 200)
+
+            # Static web UI root remains accessible without auth
+            code, hdrs, body = self._invoke(ns, 'do_GET', '/')
+            self.assertEqual(code, 200)
+            self.assertEqual(hdrs.get('Content-type'), 'text/html')
+            self.assertEqual(body, b'<html>ui</html>')
+
+
 class TestScannerRobustness(unittest.TestCase):
     """scanner.devices() must not crash on malformed devices.json rows or an early
     Ctrl-C, and must not dispatch events for a socket a device has replaced."""
