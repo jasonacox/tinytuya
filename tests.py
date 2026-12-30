@@ -1015,7 +1015,7 @@ class TestAtorchTemperatureControllerStatusData(unittest.TestCase):
 
 
 class TestClimateAndTowelRailSetTargetTemperature(unittest.TestCase):
-    """Non-numeric, None/container, bool, and non-finite inputs are rejected cleanly."""
+    """Non-numeric, None/container, bool, and non-finite inputs return an error and are not sent."""
 
     INVALID_TEMPS = (
         None,
@@ -1039,13 +1039,13 @@ class TestClimateAndTowelRailSetTargetTemperature(unittest.TestCase):
         for bad in self.INVALID_TEMPS:
             with self.subTest(bad=bad):
                 d.set_value.reset_mock()
-                self.assertIsNone(d.set_target_temperature(bad))
+                self.assertEqual(d.set_target_temperature(bad)['Err'], str(tinytuya.ERR_RANGE))
                 d.set_value.assert_not_called()
 
         for good in (22, '22.5'):
             with self.subTest(good=good):
                 d.set_value.reset_mock()
-                d.set_target_temperature(good)
+                self.assertIs(d.set_target_temperature(good), d.set_value.return_value)
                 d.set_value.assert_called_once_with(d.DPS_SET_TEMP, good)
 
     def test_towel_rail_set_target_temperature_rejects_invalid_and_accepts_valid(self):
@@ -1054,13 +1054,13 @@ class TestClimateAndTowelRailSetTargetTemperature(unittest.TestCase):
         for bad in self.INVALID_TEMPS:
             with self.subTest(bad=bad):
                 d.set_value.reset_mock()
-                self.assertIsNone(d.set_target_temperature(bad))
+                self.assertEqual(d.set_target_temperature(bad)['Err'], str(tinytuya.ERR_RANGE))
                 d.set_value.assert_not_called()
 
         for good, expected in ((22, 220), ('22.5', 225)):
             with self.subTest(good=good):
                 d.set_value.reset_mock()
-                d.set_target_temperature(good)
+                self.assertIs(d.set_target_temperature(good), d.set_value.return_value)
                 d.set_value.assert_called_once_with(d.DPS_SET_TEMP, expected)
 
 
