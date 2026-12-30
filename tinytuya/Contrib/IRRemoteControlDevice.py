@@ -58,6 +58,7 @@
 
         IRRemoteControlDevice.pulses_to_base64 ( pulses )
             -> convert sequence of pulses and gaps length to Base64-encoded button code
+               times are stored in 16 bits, so anything longer than 65535 microseconds is cut to that
 
         IRRemoteControlDevice.head_key_to_pulses ( head='...', key='...' )
             -> convert head/key pair to sequence of pulses and gaps
@@ -75,6 +76,7 @@
         IRRemoteControlDevice.pulses_to_hex ( pulses )
             -> convert sequence of pulses and gaps length to HEX-encoded button code
                HEX-encoded codes are used in the Cloud API
+               times are stored in 16 bits, so anything longer than 65535 microseconds is cut to that
 
         IRRemoteControlDevice.nec_to_pulses ( address, data=None )
             -> convert a 32-bit NEC button code (when data=None) or a 8/16-bit address and 8-bit data to sequence of pulses and gaps length
@@ -152,6 +154,7 @@ class IRRemoteControlDevice(Device):
     NSDP_HEAD = "head"             # Actually used but not documented
     NSDP_KEY1 = "key1"             # Actually used but not documented
     KEY1_SYMBOL_LIST = "@#$%^&*()QWRLTXKVNM{}[]JUP<>|=HS~" # Timing symbols used in key1
+    MAX_PULSE_TIME = 0xFFFF        # Longest time (in microseconds) a Base64 or HEX code can store
 
     def __init__(self, *args, **kwargs):
         # set the default version to 3.3 as there are no 3.1 devices
@@ -365,6 +368,8 @@ class IRRemoteControlDevice(Device):
 
     @staticmethod
     def pulses_to_base64( pulses ):
+        # only the gap after a code is normally this long, and it can be shortened
+        pulses = [min(x, IRRemoteControlDevice.MAX_PULSE_TIME) for x in pulses]
         fmt = '<' + str(len(pulses)) + 'H'
         return base64.b64encode( struct.pack(fmt, *pulses) ).decode("ascii")
 
@@ -1058,6 +1063,7 @@ class IRRemoteControlDevice(Device):
 
     @staticmethod
     def pulses_to_hex( pulses ):
+        pulses = [min(x, IRRemoteControlDevice.MAX_PULSE_TIME) for x in pulses]
         return "".join([f"{((x >> 8) | (x << 8)) & 0xFFFF:04x}" for x in pulses])
 
     @staticmethod

@@ -807,6 +807,32 @@ class TestIRHeadKey(unittest.TestCase):
                     self.assertAlmostEqual(expected, actual, delta=14)
 
 
+class TestIRLongGaps(unittest.TestCase):
+    """Base64 and hex codes store each time in 16 bits, so the longest one is 65535 us."""
+
+    # two frames of an air conditioner code (#829) shortened to 2 bits each; 0FA2 is
+    # the gap after the last frame, about 105 ms
+    PRONTO = '0000 006D 0008 0000 00B2 00A8 0015 003F 0015 0015 0015 00C7 00B2 00A8 0015 003F 0015 0015 0015 0FA2'
+
+    def test_long_gap_is_cut_to_the_longest_time(self):
+        pulses = IRRemoteControlDevice.pronto_to_pulses(self.PRONTO)
+        self.assertGreater(pulses[-1], 0xFFFF)
+        expected = pulses[:-1] + [0xFFFF]
+        original = list(pulses)
+        code = IRRemoteControlDevice.pulses_to_base64(pulses)
+        self.assertEqual(IRRemoteControlDevice.base64_to_pulses(code), expected)
+        code = IRRemoteControlDevice.pulses_to_hex(pulses)
+        self.assertEqual(IRRemoteControlDevice.hex_to_pulses(code), expected)
+        self.assertEqual(pulses, original)  # the caller's list is left alone
+
+    def test_times_that_fit_are_unchanged(self):
+        pulses = [9000, 4500, 0, 255, 256, 0xFFFF]
+        code = IRRemoteControlDevice.pulses_to_base64(pulses)
+        self.assertEqual(IRRemoteControlDevice.base64_to_pulses(code), pulses)
+        code = IRRemoteControlDevice.pulses_to_hex(pulses)
+        self.assertEqual(IRRemoteControlDevice.hex_to_pulses(code), pulses)
+
+
 class TestGatewayWrongCidQueue(unittest.TestCase):
     """Updates queued for a different child are stored as (child, result) tuples;
     receive() must hand back only the result dict."""
