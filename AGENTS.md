@@ -12,7 +12,7 @@ TinyTuya is a Python library to control Tuya-based WiFi smart devices over the l
 
 TinyTuya should be easy and intuitive, both for someone running the wizard for the first time and for a developer calling the library. If a change makes it harder or more confusing to use, it has failed, however good the code is.
 
-- **Works without setup**: the common case needs no extra options or steps. Add an option only when there is no good default.
+- **Good defaults**: the common case needs no extra options or steps. Add an option only when there is no good default.
 - **Clear errors**: say what went wrong in plain words and, where possible, what to do next. Never show a traceback for a device, network or cloud problem, and never return an empty or partial result as if it were complete.
 - **No surprises**: names, arguments, return values and output match the rest of the library.
 - **Try it as a user**: before opening a PR, run the command or call the method the way a user would. If the output changes, show it before and after in the PR.
