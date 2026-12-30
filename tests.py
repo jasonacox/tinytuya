@@ -5086,6 +5086,59 @@ class TestCloud(unittest.TestCase):
         self.assertEqual(len(self.server.calls), 3)
 
 
+class TestCliNoneGuards(unittest.TestCase):
+    """Regression tests for None/non-dict guards in tinytuya.cli."""
+
+    def test_build_device_skips_none_name(self):
+        import argparse
+        import os
+        import tempfile
+        from tinytuya import cli
+
+        devices = [
+            {'name': None, 'id': 'dev1', 'key': LOCAL_KEY, 'ip': '192.0.2.1', 'version': '3.3'},
+            {'name': 'LivingRoom', 'id': 'dev2', 'key': LOCAL_KEY, 'ip': '192.0.2.2', 'version': '3.3'},
+        ]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            devices_path = os.path.join(tmpdir, 'devices.json')
+            with open(devices_path, 'w') as f:
+                json.dump(devices, f)
+            args = argparse.Namespace(
+                id=None, key=None, ip=None, dev_version=None,
+                device_file=devices_path, name='livingroom',
+            )
+            dev = cli._build_device(args)
+        self.assertEqual(dev.id, 'dev2')
+        self.assertEqual(dev.address, '192.0.2.2')
+
+    def test_run_device_command_get_with_none_dps(self):
+        import argparse
+        import io
+        from contextlib import redirect_stdout
+        from tinytuya import cli
+
+        mock_dev = MagicMock()
+        mock_dev.status.return_value = {'dps': None}
+
+        # Without --dps: prints full status JSON cleanly
+        args_no_dps = argparse.Namespace(command='get', dps=None)
+        buf = io.StringIO()
+        with patch.object(cli, '_build_device', return_value=mock_dev), redirect_stdout(buf):
+            cli._run_device_command(args_no_dps)
+        self.assertEqual(json.loads(buf.getvalue()), {'dps': None})
+
+        # With --dps: reports missing DPS cleanly instead of raising TypeError/AttributeError
+        args_with_dps = argparse.Namespace(command='get', dps=1)
+        buf = io.StringIO()
+        with patch.object(cli, '_build_device', return_value=mock_dev), redirect_stdout(buf):
+            with self.assertRaises(SystemExit) as ctx:
+                cli._run_device_command(args_with_dps)
+        self.assertEqual(ctx.exception.code, 1)
+        output = buf.getvalue()
+        self.assertIn('Error: DPS 1 not found in device response.', output)
+        self.assertIn('Available DPS keys: []', output)
+
+
 # ---------------------------------------------------------------------------
 # Contract tests: API.md and the mechanically checkable AGENTS.md rules.
 # Known deviations are listed for discussion, not encoded as correct: each
