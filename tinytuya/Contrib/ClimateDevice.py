@@ -102,7 +102,7 @@ class ClimateDevice(Device):
                 return False
             try:
                 return math.isfinite(float(f))
-            except (ValueError, TypeError):
+            except (ValueError, TypeError, OverflowError):
                 return False
 
         # non numeric values can confuse the unit

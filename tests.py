@@ -1029,6 +1029,7 @@ class TestClimateAndTowelRailSetTargetTemperature(unittest.TestCase):
         float('nan'),
         float('inf'),
         float('-inf'),
+        10 ** 400,
         'not-a-number',
     )
 
