@@ -225,19 +225,19 @@ def _run_device_command(args):
         result = d.set_value(args.dps, typed_value)
     elif args.command == 'get':
         result = d.status()
-        if isinstance(result, dict) and result and 'Err' not in result:
+        if result and 'Err' not in result:
             if args.dps is None:
                 # No --dps given: print full status
                 print(json.dumps(result))
                 return
             dps_str = str(args.dps)
-            dps = result.get('dps')
-            if isinstance(dps, dict) and dps_str in dps:
+            dps = result.get('dps') or {}
+            if dps_str in dps:
                 # --dps given: print the plain value only
                 print(json.dumps(dps[dps_str]))
                 return
             else:
-                available = list((dps if isinstance(dps, dict) else {}).keys())
+                available = list(dps)
                 print('Error: DPS %d not found in device response.' % args.dps)
                 print('Available DPS keys:', available)
                 sys.exit(1)
@@ -246,7 +246,7 @@ def _run_device_command(args):
         result = None
 
     # Shared error check for on/off/set (and get error path)
-    if isinstance(result, dict) and 'Err' in result:
+    if result and 'Err' in result:
         print('Error %s: %s' % (result['Err'], result['Error']))
         sys.exit(1)
 

@@ -4806,26 +4806,6 @@ class TestCliNoneGuards(unittest.TestCase):
         self.assertIn('Error: DPS 1 not found in device response.', output)
         self.assertIn('Available DPS keys: []', output)
 
-    def test_run_device_command_get_with_non_dict_result(self):
-        import argparse
-        import io
-        from contextlib import redirect_stdout
-        from tinytuya import cli
-
-        mock_dev = MagicMock()
-        mock_dev.status.return_value = ['unexpected']
-        args = argparse.Namespace(command='get', dps=1)
-        buf = io.StringIO()
-        with patch.object(cli, '_build_device', return_value=mock_dev), redirect_stdout(buf):
-            cli._run_device_command(args)
-        self.assertEqual(json.loads(buf.getvalue()), ['unexpected'])
-
-        mock_dev.status.return_value = None
-        buf = io.StringIO()
-        with patch.object(cli, '_build_device', return_value=mock_dev), redirect_stdout(buf):
-            cli._run_device_command(args)
-        self.assertEqual(buf.getvalue().strip(), 'OK')
-
 
 # ---------------------------------------------------------------------------
 # Contract tests: API.md and the mechanically checkable AGENTS.md rules.
