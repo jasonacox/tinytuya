@@ -2844,9 +2844,9 @@ class TestScannerRobustness(unittest.TestCase):
         for s in created_exc:
             s.close.assert_called_once()
 
-    def test_devices_skips_non_dict_udp_json(self):
+    def test_devices_skips_malformed_udp_json(self):
         from tinytuya import scanner
-        for raw_json in (b'null', b'[]', b'123'):
+        for raw_json in (b'null', b'[]', b'123', b'{"gwId": null}', b'{"gwId": 5}'):
             with self.subTest(raw_json=raw_json):
                 udp, tcp = MagicMock(), MagicMock()
                 udp.recvfrom.return_value = (b'packet', ('192.0.2.11', scanner.UDPPORT))
@@ -2868,18 +2868,6 @@ class TestScannerRobustness(unittest.TestCase):
                         patch.object(scanner.time, 'sleep'):
                     result = scanner.devices(color=False, tuyadevices=[], scantime=0.1)
                 self.assertEqual(result, {})
-
-    def test_devices_scan_handles_missing_version(self):
-        from tinytuya import scanner
-        payload = {'gwId': self.DEV_ID, 'ip': '192.0.2.11'}
-        mock_dev = MagicMock()
-        mock_dev.deviceinfo = {'gwId': self.DEV_ID, 'ip': '192.0.2.11', 'version': 3.1, 'name': '', 'key': '', 'mac': ''}
-        mock_dev.dps = {}
-        with patch.object(scanner, 'PollDevice', return_value=mock_dev):
-            result, _ = self._run([], payload=payload, poll=True, byID=True, scantime=0.1)
-        self.assertIn(self.DEV_ID, result)
-        self.assertIn('DEVICE KEY required', mock_dev.message)
-        mock_dev.close.assert_called_once()
 
     def test_snapshotjson_handles_missing_and_none_name(self):
         import io

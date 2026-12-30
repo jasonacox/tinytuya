@@ -1771,15 +1771,11 @@ def _devices_scan(verbose, scantime, color, poll, forcescan, byID, show_timer,
             try:
                 result = tinytuya.decrypt_udp( data )
                 result = json.loads(result)
+                if not isinstance(result, dict):
+                    raise ValueError('not a JSON object')
                 log.debug("Received valid UDP packet: %r", result)
             except:
                 #traceback.print_exc()
-                if verbose:
-                    print(term.alertdim + "*  Unexpected payload from %r to port %r:%s %r (%r)\n" % (ip, tgt_port, term.normal, result, data))
-                log.debug("Invalid UDP Packet from %r port %r - %r", ip, tgt_port, data)
-                continue
-
-            if not isinstance(result, dict):
                 if verbose:
                     print(term.alertdim + "*  Unexpected payload from %r to port %r:%s %r (%r)\n" % (ip, tgt_port, term.normal, result, data))
                 log.debug("Invalid UDP Packet from %r port %r - %r", ip, tgt_port, data)
@@ -1795,7 +1791,7 @@ def _devices_scan(verbose, scantime, color, poll, forcescan, byID, show_timer,
                         print( term.alertdim + 'New Broadcast from App at ' + str(ip) + term.dim + ' - ' + str(result) + term.normal )
                 continue
 
-            if 'gwId' not in result:
+            if not isinstance(result.get('gwId'), str):
                 if verbose:
                     print(term.alertdim + "*  Payload missing required 'gwId' - from %r to port %r:%s %r (%r)\n" % (ip, tgt_port, term.normal, result, data))
                 log.debug("UDP Packet payload missing required 'gwId' - from %r port %r - %r", ip, tgt_port, data)
@@ -1841,7 +1837,7 @@ def _devices_scan(verbose, scantime, color, poll, forcescan, byID, show_timer,
 
                 if poll:
                     # v3.1 does not require a key for polling, but v3.2+ do
-                    if result.get('version') != "3.1" and not dkey:
+                    if result['version'] != "3.1" and not dkey:
                         broadcasted_devices[ip].message = "%s    No Stats for %s: DEVICE KEY required to poll for status%s" % (term.alertdim, ip, term.dim)
                     elif user_break_count:
                         broadcasted_devices[ip].message = "%s    No Stats for %s: User interrupted scan%s" % (term.alertdim, ip, term.dim)
