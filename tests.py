@@ -20,13 +20,13 @@ import weakref
 import base64
 
 import tinytuya
+from tinytuya.Contrib.ClimateDevice import ClimateDevice
+from tinytuya.Contrib.TowelRailHeaterDevice import TowelRailHeaterDevice
 from tinytuya.Contrib.ThermostatDevice import ThermostatDevice
 from tinytuya.Contrib.SoriaInverterDevice import SoriaInverterDevice
 from tinytuya.Contrib.RFRemoteControlDevice import RFRemoteControlDevice
 from tinytuya.Contrib.IRRemoteControlDevice import IRRemoteControlDevice
 from tinytuya.Contrib.AtorchTemperatureControllerDevice import AtorchTemperatureControllerDevice
-from tinytuya.Contrib.ClimateDevice import ClimateDevice
-from tinytuya.Contrib.TowelRailHeaterDevice import TowelRailHeaterDevice
 from tinytuya.Contrib.WiFiDualMeterDevice import WiFiDualMeterDevice
 from tinytuya.core import message_helper as mh
 from tinytuya.core.exceptions import DecodeError
