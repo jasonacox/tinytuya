@@ -89,7 +89,7 @@ def _build_device(args):
     if dev_name and not dev_id:
         match = next(
             (dev for dev in tuyadevices
-             if isinstance(dev, dict) and dev.get('name', '').lower() == dev_name.lower()),
+             if isinstance(dev, dict) and (dev.get('name') or '').lower() == dev_name.lower()),
             None
         )
         if not match:
@@ -231,12 +231,13 @@ def _run_device_command(args):
                 print(json.dumps(result))
                 return
             dps_str = str(args.dps)
-            if 'dps' in result and dps_str in result['dps']:
+            dps = result.get('dps') or {}
+            if dps_str in dps:
                 # --dps given: print the plain value only
-                print(json.dumps(result['dps'][dps_str]))
+                print(json.dumps(dps[dps_str]))
                 return
             else:
-                available = list(result.get('dps', {}).keys())
+                available = list(dps)
                 print('Error: DPS %d not found in device response.' % args.dps)
                 print('Available DPS keys:', available)
                 sys.exit(1)
