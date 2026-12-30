@@ -58,6 +58,8 @@ Typical control payload (pre‑encryption) for a basic switch:
 ```
 3.4+/3.5 reduce required identifiers; many fields become optional (see per‑version details). Sub‑devices (Zigbee via gateway) add `cid` and wrap DPS inside `data`.
 
+A decrypted reply must be a JSON object. For anything else, such as `null` or a list, TinyTuya returns error 900 with the text in `invalid_json`. It only looks for `dps` inside `data` when `data` is an object (`XenonDevice._decode_payload`).
+
 ### Version Header ("3.x header")
 `<ascii version><12 x 0x00>` (e.g. `b"3.3\x00..."` length = 3 + 12). Presence and encryption differs by version and command (skipped for `DP_QUERY`, `DP_QUERY_NEW`, `UPDATEDPS`, `HEART_BEAT`, session negotiation, `LAN_EXT_STREAM`).
 
