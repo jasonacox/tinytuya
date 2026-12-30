@@ -723,14 +723,13 @@ class ForceScannedDevice(DeviceDetect):
                             data = data[prefix_offset:]
                             self.try_v35_with_v34 = False
                 hmac_key = self.device.local_key if self.deviceinfo['version'] >= 3.4 else None
-                msg = tinytuya.unpack_message(data, hmac_key=hmac_key)
+                header = tinytuya.parse_header(data)
+                msg = tinytuya.unpack_message(data, hmac_key=hmac_key, header=header)
             except:
                 break
 
             odata = data
-            #data = data[tinytuya.message_length(msg.payload):]
-            # this will not strip everything, but it will be enough for data.find() to find it
-            data = data[len(msg.payload)+8:]
+            data = data[header.total_length:]
 
             # ignore NULL packets
             if not msg or len(msg.payload) == 0:
@@ -959,6 +958,12 @@ class ForceScannedDevice(DeviceDetect):
                 return
 
 
+def _find_prefix_offset(data):
+    """Return byte offset of the earliest 0x55AA or 0x6699 frame prefix, or -1."""
+    offsets = [o for o in (data.find(tinytuya.PREFIX_BIN), data.find(tinytuya.PREFIX_6699_BIN)) if o >= 0]
+    return min(offsets) if offsets else -1
+
+
 class PollDevice(DeviceDetect):
     def __init__( self, ip, deviceinfo, options, debug ):
         super(PollDevice, self).__init__( ip, deviceinfo, options, debug )
@@ -1053,17 +1058,19 @@ class PollDevice(DeviceDetect):
 
         while len(data):
             try:
-                prefix_offset = data.find(tinytuya.PREFIX_BIN)
+                prefix_offset = _find_prefix_offset(data)
+                if prefix_offset < 0:
+                    break
                 if prefix_offset > 0:
                     data = data[prefix_offset:]
                 hmac_key = self.device.local_key if self.device.version >= 3.4 else None
-                msg = tinytuya.unpack_message(data, hmac_key=hmac_key)
+                header = tinytuya.parse_header(data)
+                msg = tinytuya.unpack_message(data, hmac_key=hmac_key, header=header)
             except:
                 break
 
-            # this will not strip everything, but it will be enough for data.find() to find it
             odata = data
-            data = data[len(msg.payload)+8:]
+            data = data[header.total_length:]
 
             # ignore NULL packets
             if not msg or len(msg.payload) == 0:
