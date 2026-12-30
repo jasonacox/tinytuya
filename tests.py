@@ -4729,6 +4729,165 @@ class TestCloud(unittest.TestCase):
         self.assertEqual(result['Err'], str(tinytuya.ERR_CLOUD))
         self.assertIn('permission deny', result['Payload'])
 
+    def test_setregion_none(self):
+        c = self.start(TOKEN_REPLY)
+        c.apiRegion = None
+        with self.assertRaises(TypeError):
+            c.setregion(None)
+        with self.assertRaises(TypeError):
+            tinytuya.Cloud(apiKey=API_KEY, apiSecret=API_SECRET, initial_token='TOKEN1')
+
+    def test_get_hw_addresses_none_response(self):
+        c = self.start(TOKEN_REPLY, TOKEN_INVALID, {'success': False, 'msg': 'sign invalid'})
+        maclist = {}
+        c._get_hw_addresses(maclist, ['dev1'])
+        self.assertEqual(maclist, {})
+
+    def test_get_all_devices_none_response(self):
+        c = self.start(TOKEN_REPLY, TOKEN_INVALID, {'success': False, 'msg': 'sign invalid'})
+        self.assertIsNone(c._get_all_devices())
+        c2 = self.start(
+            TOKEN_REPLY,
+            {'success': True, 'result': {'devices': [{'id': 'dev1'}], 'has_more': True, 'last_row_key': 'k1', 'total': 2}},
+            TOKEN_INVALID,
+            {'success': False, 'msg': 'sign invalid'},
+        )
+        self.assertIsNone(c2._get_all_devices())
+
+    def test_getdevices_none_response(self):
+        c = self.start(TOKEN_REPLY, {'success': True, 'result': {'uid': 'u1'}},
+                       TOKEN_INVALID, {'success': False, 'msg': 'sign invalid'}, apiDeviceID='dev1')
+        result = c.getdevices()
+        self.assertIsInstance(result, dict)
+        self.assertEqual(result['Err'], str(tinytuya.ERR_CLOUDTOKEN))
+        c2 = self.start(TOKEN_REPLY, {'success': True, 'result': {'uid': 'u1'}},
+                        TOKEN_INVALID, {'success': False, 'msg': 'sign invalid'}, apiDeviceID='dev1')
+        result_verbose = c2.getdevices(verbose=True)
+        self.assertIsInstance(result_verbose, dict)
+        self.assertEqual(result_verbose['Err'], str(tinytuya.ERR_CLOUDTOKEN))
+        c3 = self.start(TOKEN_REPLY, TOKEN_INVALID, {'success': False, 'msg': 'sign invalid'})
+        c3.use_old_device_list = False
+        result3 = c3.getdevices()
+        self.assertIsInstance(result3, dict)
+        self.assertEqual(result3['Err'], str(tinytuya.ERR_CLOUDTOKEN))
+        c4 = self.start(
+            TOKEN_REPLY,
+            {'success': True, 'result': {'devices': [{'id': 'dev1', 'uid': 'u1'}], 'has_more': False, 'total': 1}},
+            TOKEN_INVALID,
+            {'success': False, 'msg': 'sign invalid'},
+        )
+        c4.use_old_device_list = False
+        result4 = c4.getdevices()
+        self.assertIsInstance(result4, dict)
+        self.assertEqual(result4['Err'], str(tinytuya.ERR_CLOUDTOKEN))
+
+    def test_getdevices_denied_second_account(self):
+        c = self.start(
+            TOKEN_REPLY,
+            {'success': True, 'result': {'uid': 'u1'}},
+            {'success': True, 'result': {'uid': 'u2'}},
+            {'success': True, 'result': {'uid': 'u3'}},
+            {'success': True, 'result': [{'id': 'dev1', 'name': 'Lamp', 'local_key': 'key1', 'product_id': 'p1'}]},
+            {'success': False, 'code': 1106, 'msg': 'permission deny'},
+            apiDeviceID='dev1, dev2, dev3',
+        )
+        c.use_old_device_list = True
+        result = c.getdevices()
+        self.assertIsInstance(result, dict)
+        self.assertEqual(result['Err'], str(tinytuya.ERR_CLOUD))
+        # u3 must not be queried after u2 fails
+        paths = [urlsplit(call.url).path for call in self.server.calls[1:]]
+        self.assertEqual(paths, [
+            '/v1.0/devices/dev1', '/v1.0/devices/dev2', '/v1.0/devices/dev3',
+            '/v1.0/users/u1/devices', '/v1.0/users/u2/devices',
+        ])
+
+    def test_getdevices_denied_page(self):
+        denied = {'success': False, 'code': 1106, 'msg': 'permission deny'}
+        c = self.start(TOKEN_REPLY, dict(denied))
+        result = c.getdevices()
+        self.assertIsInstance(result, dict)
+        self.assertEqual(result['Err'], str(tinytuya.ERR_CLOUD))
+        c2 = self.start(TOKEN_REPLY, dict(denied))
+        raw = c2.getdevices(verbose=True)
+        self.assertIsInstance(raw, dict)
+        self.assertFalse(raw['success'])
+        self.assertEqual(raw['code'], 1106)
+        self.assertEqual(raw['msg'], 'permission deny')
+
+    def test_getdevices_keeps_list_when_uid_fetch_is_denied(self):
+        # the per-user fetch only adds details, and needs its own API permission
+        for verbose in (False, True):
+            c = self.start(
+                TOKEN_REPLY,
+                {'success': True, 'result': {'devices': [{'id': 'dev1', 'uid': 'u1', 'local_key': 'key1'}], 'has_more': False, 'total': 1}},
+                {'success': False, 'code': 1106, 'msg': 'permission deny'},
+            )
+            c.use_old_device_list = False
+            c._get_hw_addresses = MagicMock()
+            with self.subTest(verbose=verbose):
+                result = c.getdevices(verbose=verbose)
+                devices = result['result'] if verbose else result
+                self.assertEqual([d['id'] for d in devices], ['dev1'])
+                self.assertEqual(devices[0]['local_key' if verbose else 'key'], 'key1')
+
+    def test_getdevices_error_json_second_account_old_list(self):
+        err = tinytuya.error_json(tinytuya.ERR_CLOUD, 'second account failed')
+        c = self.start(
+            TOKEN_REPLY,
+            {'success': True, 'result': {'uid': 'u1'}},
+            {'success': True, 'result': {'uid': 'u2'}},
+            {'success': True, 'result': {'uid': 'u3'}},
+            {'success': True, 'result': [{'id': 'dev1', 'name': 'Lamp', 'local_key': 'key1', 'product_id': 'p1'}]},
+            dict(err),
+            apiDeviceID='dev1, dev2, dev3',
+        )
+        c.use_old_device_list = True
+        result = c.getdevices()
+        self.assertIsInstance(result, dict)
+        self.assertEqual(result['Err'], str(tinytuya.ERR_CLOUD))
+        # u3 must not be queried after u2 fails
+        paths = [urlsplit(call.url).path for call in self.server.calls[1:]]
+        self.assertEqual(paths, [
+            '/v1.0/devices/dev1', '/v1.0/devices/dev2', '/v1.0/devices/dev3',
+            '/v1.0/users/u1/devices', '/v1.0/users/u2/devices',
+        ])
+
+    def test_getdevices_error_json_second_account_new_list(self):
+        err = tinytuya.error_json(tinytuya.ERR_CLOUD, 'second account failed')
+        c = self.start(
+            TOKEN_REPLY,
+            {'success': True, 'result': {'devices': [{'id': 'dev1', 'uid': 'u1'}, {'id': 'dev2', 'uid': 'u2'}], 'has_more': False, 'total': 2}},
+            {'success': True, 'result': {'list': [{'id': 'dev1', 'name': 'Lamp', 'local_key': 'key1', 'product_id': 'p1'}], 'has_more': False, 'total': 1}},
+            dict(err),
+        )
+        c.use_old_device_list = False
+        result = c.getdevices()
+        self.assertIsInstance(result, dict)
+        self.assertEqual(result['Err'], str(tinytuya.ERR_CLOUD))
+
+    def test_getdevices_denied_uid_fetch_without_local_key(self):
+        c = self.start(
+            TOKEN_REPLY,
+            {'success': True, 'result': {'devices': [{'id': 'dev1', 'uid': 'u1'}], 'has_more': False, 'total': 1}},
+            {'success': False, 'code': 1106, 'msg': 'permission deny'},
+        )
+        c.use_old_device_list = False
+        result = c.getdevices()
+        self.assertIsInstance(result, dict)
+        self.assertEqual(result['Err'], str(tinytuya.ERR_CLOUD))
+
+    def test_getdevices_garbled_second_page(self):
+        c = self.start(
+            TOKEN_REPLY,
+            {'success': True, 'result': {'devices': [{'id': 'dev1', 'uid': 'u1', 'local_key': 'key1'}], 'has_more': True, 'total': 2, 'last_row_key': 'x'}},
+            tinytuya.error_json(tinytuya.ERR_CLOUD, 'invalid response'),
+            {'success': True, 'result': {'list': [], 'has_more': False, 'total': 0}},
+        )
+        result = c.getdevices()
+        self.assertIsInstance(result, dict)
+        self.assertEqual(result['Err'], str(tinytuya.ERR_CLOUD))
+
     def test_getdevicelog_follows_pages(self):
         c = self.start(
             TOKEN_REPLY,
