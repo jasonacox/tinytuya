@@ -307,6 +307,10 @@ def tuyaCloudRefresh():
     with _devices_lock:
         old_devices = list(tuyadevices)
     new_devices = cloud.getdevices(verbose=False, oldlist=old_devices, include_map=True)
+    if not isinstance(new_devices, list):
+        # an error: keep the current devices and their local keys
+        print(f" - Cloud Refresh Failed: {new_devices}")
+        return new_devices
     with _devices_lock:
         tuyadevices = new_devices
         devices_snap = list(tuyadevices)
@@ -462,8 +466,7 @@ class handler(BaseHTTPRequestHandler):
         contenttype = 'application/json'
         if self.path == '/devices':
             with _devices_lock:
-                devices_snap = dict(deviceslist)
-            message = json.dumps(devices_snap)
+                message = json.dumps(deviceslist)
         elif self.path == '/help':
             # show available commands
             cmds = [("/devices","List all devices discovered with metadata"),
@@ -874,7 +877,7 @@ if __name__ == "__main__":
 
                     # Decrement retry count
                     expired = []
-                    for devid in retrydevices:
+                    for devid in list(retrydevices):  # /sync can add to it meanwhile
                         retrydevices[devid] -= 1
                         if retrydevices[devid] < 1:
                             expired.append(devid)

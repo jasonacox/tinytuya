@@ -2639,6 +2639,24 @@ class TestServerDevicesLock(unittest.TestCase):
         self.assertEqual(res, {'devices': [{'id': 'new1', 'name': 'New', 'key': 'k2'}]})
         self.assertEqual(ns['tuyadevices'], [{'id': 'new1', 'name': 'New', 'key': 'k2'}])
 
+    def test_denied_cloud_sync_keeps_the_saved_devices(self):
+        import json, os, tempfile
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        devfile = os.path.join(tmp.name, 'devices.json')
+        devices = [{'id': 'dev1', 'name': 'Lamp', 'key': 'k1'}]
+        with open(devfile, 'w') as f:
+            json.dump(devices, f)
+        ns = self._make_ns(devicefile=devfile)
+        ns['tuyadevices'] = list(devices)
+        denied = {'Error': 'Error Response from Tuya Cloud', 'Err': '913', 'Payload': 'permission deny'}
+        cloud = MagicMock(return_value=MagicMock(error=None, getdevices=MagicMock(return_value=denied)))
+        with patch.object(tinytuya, 'Cloud', cloud):
+            self.assertEqual(ns['tuyaCloudRefresh'](), denied)
+        self.assertEqual(ns['tuyadevices'], devices)
+        with open(devfile) as f:
+            self.assertEqual(json.load(f), devices)
+
     def test_lock_not_held_across_device_status_and_set_value_io(self):
         import json
         ns = self._make_ns()
