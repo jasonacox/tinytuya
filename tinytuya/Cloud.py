@@ -46,6 +46,8 @@ from .core import * # pylint: disable=W0401, W0614
 #             Cloud Classes and Functions
 ########################################################
 
+CLOUD_TIMEOUT = 15
+
 class Cloud(object):
     def __init__(self, apiRegion=None, apiKey=None, apiSecret=None, apiDeviceID=None, new_sign_algorithm=True, initial_token=None, configFile=CONFIGFILE, **extrakw):
         """
@@ -99,6 +101,7 @@ class Cloud(object):
         self.server_time_offset = 0
         self.use_old_device_list = True
         self.mappings = None
+        self.timeout = extrakw.get('timeout', CLOUD_TIMEOUT)
 
         if (not apiKey) or (not apiSecret):
             try:
@@ -225,21 +228,29 @@ class Cloud(object):
             headers['access_token'] = self.token
 
         # Send Request to Cloud and Get Response
-        if action == 'GET':
-            response = requests.get(url, headers=headers)
-            log.debug(
-                "GET: URL=%s HEADERS=%s response code=%d text=%s token=%s", url, headers, response.status_code, response.text, self.token
+        try:
+            if action == 'GET':
+                response = requests.get(url, headers=headers, timeout=self.timeout)
+                log.debug(
+                    "GET: URL=%s HEADERS=%s response code=%d text=%s token=%s", url, headers, response.status_code, response.text, self.token
+                )
+            else:
+                log.debug(
+                    "%s: URL=%s HEADERS=%s DATA=%s", action, url, headers, body,
+                )
+                # use the actual HTTP method (the signature is already computed with it);
+                # always sending POST here breaks PUT/DELETE endpoints (e.g. device rename)
+                response = requests.request(action, url, headers=headers, data=body, timeout=self.timeout)
+                log.debug(
+                    "%s RESPONSE: code=%d text=%s token=%s", action, response.status_code, response.text, self.token
+                )
+        except requests.exceptions.RequestException as err:
+            log.debug("Cloud _tuyaplatform() request failed: %r", err)
+            self.error = error_json(
+                ERR_CLOUD,
+                "Error calling Tuya Cloud: %r" % err,
             )
-        else:
-            log.debug(
-                "%s: URL=%s HEADERS=%s DATA=%s", action, url, headers, body,
-            )
-            # use the actual HTTP method (the signature is already computed with it);
-            # always sending POST here breaks PUT/DELETE endpoints (e.g. device rename)
-            response = requests.request(action, url, headers=headers, data=body)
-            log.debug(
-                "%s RESPONSE: code=%d text=%s token=%s", action, response.status_code, response.text, self.token
-            )
+            return None
 
         # Check to see if token is expired
         if "token invalid" in response.text:
