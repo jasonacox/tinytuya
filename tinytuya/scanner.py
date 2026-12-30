@@ -1771,6 +1771,8 @@ def _devices_scan(verbose, scantime, color, poll, forcescan, byID, show_timer,
             try:
                 result = tinytuya.decrypt_udp( data )
                 result = json.loads(result)
+                if not isinstance(result, dict):
+                    raise ValueError('not a JSON object')
                 log.debug("Received valid UDP packet: %r", result)
             except:
                 #traceback.print_exc()
@@ -1789,7 +1791,7 @@ def _devices_scan(verbose, scantime, color, poll, forcescan, byID, show_timer,
                         print( term.alertdim + 'New Broadcast from App at ' + str(ip) + term.dim + ' - ' + str(result) + term.normal )
                 continue
 
-            if 'gwId' not in result:
+            if not isinstance(result.get('gwId'), str):
                 if verbose:
                     print(term.alertdim + "*  Payload missing required 'gwId' - from %r to port %r:%s %r (%r)\n" % (ip, tgt_port, term.normal, result, data))
                 log.debug("UDP Packet payload missing required 'gwId' - from %r port %r - %r", ip, tgt_port, data)
@@ -2220,7 +2222,7 @@ def snapshot(color=True, assume_yes=False, skip_poll=None):
     print("%s%-25s %-24s %-15s %-17s %-5s" % (term.normal, "Name","ID", "IP","Key","Version"))
     print(term.dim)
     by_ip = {}
-    devicesx = sorted(data["devices"], key=lambda x: x['name'])
+    devicesx = sorted(data["devices"], key=_row_name)
     for idx in devicesx:
         device = _build_item( idx, None )
         ips = device['ip'].ljust(15) if device['ip'] else (term.alert + "E: No IP found " + term.normal)
@@ -2357,7 +2359,7 @@ def snapshotjson():
         print(output)
         return
 
-    devicesx = sorted(data["devices"], key=lambda x: x['name'])
+    devicesx = sorted(data["devices"], key=_row_name)
     by_ip = {}
     for idx in devicesx:
         if 'ip' in idx and idx['ip']:
