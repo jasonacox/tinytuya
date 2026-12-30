@@ -94,7 +94,7 @@ DEBUGMODE = os.getenv("DEBUGMODE", "no").lower() == "yes"
 HOST = os.getenv("HOST", None)
 BROADCAST = os.getenv("BROADCAST", None)
 LISTEN_HOST = os.getenv("LISTEN_HOST", "")
-API_KEY = os.getenv("TINYTUYA_API_KEY") or os.getenv("API_KEY", "")
+API_KEY = os.getenv("TINYTUYA_API_KEY", "")
 NETWORK = None
 
 # If HOST specified, set up broadcast address and calculate network
@@ -430,7 +430,7 @@ class handler(BaseHTTPRequestHandler):
         return False
 
     def _send_unauthorized(self):
-        message = json.dumps({"Error": "Unauthorized"})
+        message = json.dumps({"Error": "API key required. Send it in an X-API-Key header."})
         self.send_response(401)
         self.send_header('Content-type', 'application/json')
         self.send_header('Content-Length', str(len(message)))
@@ -730,7 +730,12 @@ def api(port):
     log.debug("Started api server thread on %d", port)
     print(" - api %d Running" % port)
 
-    with ThreadingHTTPServer((LISTEN_HOST, port), handler) as server:
+    try:
+        server = ThreadingHTTPServer((LISTEN_HOST, port), handler)
+    except OSError as err:
+        print(" * ERROR: Unable to listen on %s:%d (%s). Check LISTEN_HOST and that the port is free." % (LISTEN_HOST or "localhost", port, err))
+        return
+    with server:
         try:
             # server.serve_forever()
             while running:
@@ -898,6 +903,6 @@ if __name__ == "__main__":
         # Close down API thread
         print("Stopping threads...")
         log.debug("Stoppping threads")
-        requests.get('http://localhost:%d/stop' % APIPORT, timeout=5)
+        requests.get('http://%s:%d/stop' % (display_host, APIPORT), timeout=5)
     except Exception as err:
         log.error("Error in main loop: %s", err)

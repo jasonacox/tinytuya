@@ -2556,11 +2556,7 @@ class TestServerListenHostAndAuth(unittest.TestCase):
 
     def test_env_defaults_and_overrides(self):
         self.assertEqual(self._load_env_vars({}), ('', ''))
-        self.assertEqual(self._load_env_vars({'LISTEN_HOST': '127.0.0.1', 'API_KEY': 'k1'}), ('127.0.0.1', 'k1'))
-        self.assertEqual(
-            self._load_env_vars({'TINYTUYA_API_KEY': 'k2', 'API_KEY': 'k1'}),
-            ('', 'k2'),
-        )
+        self.assertEqual(self._load_env_vars({'LISTEN_HOST': '127.0.0.1', 'TINYTUYA_API_KEY': 'k1'}), ('127.0.0.1', 'k1'))
 
     def test_api_passes_listen_host_to_threading_http_server(self):
         import io
@@ -2580,6 +2576,17 @@ class TestServerListenHostAndAuth(unittest.TestCase):
         with redirect_stdout(io.StringIO()):
             ns['api'](8888)
         self.assertEqual(bound, [(('127.0.0.1', 8888), ns['handler'])])
+
+    def test_api_explains_an_address_it_cannot_listen_on(self):
+        import io
+        from contextlib import redirect_stdout
+        ns = self._load_handler_and_api(listen_host='192.0.2.1')
+        ns['ThreadingHTTPServer'] = MagicMock(side_effect=OSError(99, 'Cannot assign requested address'))
+        out = io.StringIO()
+        with redirect_stdout(out):
+            ns['api'](8888)
+        self.assertIn('Unable to listen on 192.0.2.1:8888', out.getvalue())
+        self.assertIn('LISTEN_HOST', out.getvalue())
 
     def test_auth_disabled_when_api_key_empty(self):
         import json
@@ -2601,14 +2608,14 @@ class TestServerListenHostAndAuth(unittest.TestCase):
             for method, path in (('do_GET', '/devices'), ('do_POST', '/')):
                 code, _, body = self._invoke(ns, method, path)
                 self.assertEqual(code, 401)
-                self.assertEqual(json.loads(body.decode('utf-8')), {'Error': 'Unauthorized'})
+                self.assertIn('API key required', json.loads(body.decode('utf-8'))['Error'])
             self.assertEqual(ns['serverstats']['gets'], 0)
 
             # Wrong credentials return 401
             for hdrs in ({'Authorization': 'Bearer wrong'}, {'X-API-Key': 'wrong'}):
                 code, _, body = self._invoke(ns, 'do_GET', '/devices', hdrs)
                 self.assertEqual(code, 401)
-                self.assertEqual(json.loads(body.decode('utf-8')), {'Error': 'Unauthorized'})
+                self.assertIn('API key required', json.loads(body.decode('utf-8'))['Error'])
 
             # Valid Bearer or X-API-Key succeeds on GET and POST
             for hdrs in ({'Authorization': 'Bearer secret-key'}, {'X-API-Key': 'secret-key'}):
