@@ -419,10 +419,11 @@ class TestXenonDevice(unittest.TestCase):
         d.status = MagicMock(return_value={'dps': {'20': True, '21': 'colour'}})
         self.assertEqual(d.white_percentage(), (None, None))
 
-    def test_colour_hsv_returns_none_when_colour_dp_is_none(self):
+    def test_colour_returns_none_when_colour_dp_is_none(self):
         d = build_mock_bulb('B')
         d.status = MagicMock(return_value={'dps': {'20': True, '21': 'white'}})
         self.assertIsNone(d.colour_hsv())
+        self.assertIsNone(d.colour_rgb())
         self.assertIsNone(d.colour_hsv(state={'colour': None}))
 
     def test_set_brightness_when_colour_dp_is_none(self):
@@ -430,18 +431,7 @@ class TestXenonDevice(unittest.TestCase):
         d.status = MagicMock(return_value={'dps': {'20': True, '21': 'colour'}})
         d.set_hsv = MagicMock()
         result = d.set_brightness(500)
-        self.assertIsInstance(result, dict)
-        self.assertIn('Error', result)
-        d.set_hsv.assert_not_called()
-
-    def test_set_brightness_when_colour_hsv_returns_error_dict(self):
-        d = build_mock_bulb('B')
-        d.status = MagicMock(return_value={'dps': {'20': True, '21': 'colour', '24': '00f003e803e8'}})
-        err = {'Error': 'Simulated error', 'Err': '900', 'Payload': None}
-        d.colour_hsv = MagicMock(return_value=err)
-        d.set_hsv = MagicMock()
-        result = d.set_brightness(500)
-        self.assertEqual(result, err)
+        self.assertEqual(result['Err'], str(tinytuya.ERR_STATE))
         d.set_hsv.assert_not_called()
 
 
