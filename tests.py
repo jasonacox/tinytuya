@@ -5469,12 +5469,14 @@ class _FakeCloud(object):
         self.replies = list(replies)
         self.calls = []
 
-    def get(self, url, headers=None):
-        return self.request('GET', url, headers=headers)
+    def get(self, url, headers=None, timeout=None):
+        return self.request('GET', url, headers=headers, timeout=timeout)
 
-    def request(self, method, url, headers=None, data=None):
-        self.calls.append(types.SimpleNamespace(method=method, url=url, headers=headers, body=data))
+    def request(self, method, url, headers=None, data=None, timeout=None):
+        self.calls.append(types.SimpleNamespace(method=method, url=url, headers=headers, body=data, timeout=timeout))
         reply = self.replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
         content = reply if isinstance(reply, bytes) else json.dumps(reply).encode()
         return types.SimpleNamespace(status_code=200, content=content, text=content.decode('utf-8', 'replace'))
 
@@ -5841,6 +5843,28 @@ class TestCloud(unittest.TestCase):
         # a server that keeps returning the same row key must not loop forever
         self.assertEqual(result['fetches'], 2)
         self.assertEqual(len(self.server.calls), 3)
+
+    def test_default_and_custom_timeout(self):
+        c = self.start(TOKEN_REPLY, {'success': True, 'result': True})
+        c.sendcommand('DEVID', {'commands': [{'code': 'switch_1', 'value': True}]})
+        self.assertEqual(self.server.calls[0].timeout, 15)
+        self.assertEqual(self.server.calls[1].timeout, 15)
+
+        c2 = self.start(TOKEN_REPLY, {'success': True, 'result': []}, timeout=5)
+        c2.getstatus('DEVID')
+        self.assertEqual(self.server.calls[0].timeout, 5)
+        self.assertEqual(self.server.calls[1].timeout, 5)
+
+    def test_unreachable_cloud_says_so_everywhere(self):
+        rx = _cloud_mod.requests.exceptions
+        for exc, why in ((rx.Timeout('x'), 'timed out'), (rx.ConnectionError('x'), 'connection failed')):
+            with self.subTest(why=why):
+                self.assertIn(why, self.start(exc).error['Payload'])
+                self.assertIn(why, self.start(TOKEN_REPLY, exc).getstatus('DEVID')['Payload'])
+                self.assertIn(why, self.start(TOKEN_REPLY, exc).getdevices()['Payload'])
+                reply = self.start(TOKEN_REPLY, exc).cloudrequest('/v1.0/x')
+                self.assertFalse(reply['success'])
+                self.assertIn('Check your internet connection', reply['msg'])
 
 
 class TestCliNoneGuards(unittest.TestCase):

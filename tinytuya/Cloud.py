@@ -47,7 +47,7 @@ from .core import * # pylint: disable=W0401, W0614
 ########################################################
 
 class Cloud(object):
-    def __init__(self, apiRegion=None, apiKey=None, apiSecret=None, apiDeviceID=None, new_sign_algorithm=True, initial_token=None, configFile=CONFIGFILE, **extrakw):
+    def __init__(self, apiRegion=None, apiKey=None, apiSecret=None, apiDeviceID=None, new_sign_algorithm=True, initial_token=None, configFile=CONFIGFILE, timeout=15, **extrakw):
         """
         Tuya Cloud IoT Platform Access
 
@@ -59,6 +59,7 @@ class Cloud(object):
             new_sign_algorithm (bool, optional): Use new sign algorithm for API requests. Default: True.
             initial_token (str, optional): The auth token from a previous run. It will be refreshed if expired.
             configFile (str, optional): Path to the config file to use for credentials. Default: 'tinytuya.json'.
+            timeout: Seconds to wait for Tuya Cloud to connect or send data.  Default 15.
             **extrakw: Additional keyword arguments for future compatibility.
 
         If apiKey or apiSecret are not provided, credentials will be loaded from the config file.
@@ -99,6 +100,7 @@ class Cloud(object):
         self.server_time_offset = 0
         self.use_old_device_list = True
         self.mappings = None
+        self.timeout = timeout
 
         if (not apiKey) or (not apiSecret):
             try:
@@ -227,21 +229,29 @@ class Cloud(object):
             headers['access_token'] = self.token
 
         # Send Request to Cloud and Get Response
-        if action == 'GET':
-            response = requests.get(url, headers=headers)
-            log.debug(
-                "GET: URL=%s HEADERS=%s response code=%d text=%s token=%s", url, headers, response.status_code, response.text, self.token
-            )
-        else:
-            log.debug(
-                "%s: URL=%s HEADERS=%s DATA=%s", action, url, headers, body,
-            )
-            # use the actual HTTP method (the signature is already computed with it);
-            # always sending POST here breaks PUT/DELETE endpoints (e.g. device rename)
-            response = requests.request(action, url, headers=headers, data=body)
-            log.debug(
-                "%s RESPONSE: code=%d text=%s token=%s", action, response.status_code, response.text, self.token
-            )
+        try:
+            if action == 'GET':
+                response = requests.get(url, headers=headers, timeout=self.timeout)
+                log.debug(
+                    "GET: URL=%s HEADERS=%s response code=%d text=%s token=%s", url, headers, response.status_code, response.text, self.token
+                )
+            else:
+                log.debug(
+                    "%s: URL=%s HEADERS=%s DATA=%s", action, url, headers, body,
+                )
+                # use the actual HTTP method (the signature is already computed with it);
+                # always sending POST here breaks PUT/DELETE endpoints (e.g. device rename)
+                response = requests.request(action, url, headers=headers, data=body, timeout=self.timeout)
+                log.debug(
+                    "%s RESPONSE: code=%d text=%s token=%s", action, response.status_code, response.text, self.token
+                )
+        except requests.exceptions.RequestException as err:
+            log.debug("Cloud _tuyaplatform() request failed: %r", err)
+            why = 'timed out' if isinstance(err, requests.exceptions.Timeout) else 'connection failed'
+            msg = 'Unable to reach Tuya Cloud at %s (%s). Check your internet connection.' % (self.urlhost, why)
+            self.error = error_json(ERR_CLOUD, msg)
+            # same shape as a request Tuya Cloud denies, so every caller passes the reason on
+            return {'success': False, 'msg': msg}
 
         # Check to see if token is expired
         if "token invalid" in response.text:
