@@ -20,6 +20,8 @@ import weakref
 import base64
 
 import tinytuya
+from tinytuya.Contrib.ClimateDevice import ClimateDevice
+from tinytuya.Contrib.TowelRailHeaterDevice import TowelRailHeaterDevice
 from tinytuya.Contrib.ThermostatDevice import ThermostatDevice
 from tinytuya.Contrib.SoriaInverterDevice import SoriaInverterDevice
 from tinytuya.Contrib.RFRemoteControlDevice import RFRemoteControlDevice
@@ -1126,6 +1128,56 @@ class TestAtorchTemperatureControllerStatusData(unittest.TestCase):
         d = self._device({'dps': {'102': 235}})
         self.assertEqual(d.get_temp(), {'cur_temp_raw': 23.5, 'cur_temp_fmt': '23.5'})
         d.status.assert_called_once_with()
+
+
+class TestClimateAndTowelRailSetTargetTemperature(unittest.TestCase):
+    """Non-numeric, None/container, bool, and non-finite inputs return an error and are not sent."""
+
+    INVALID_TEMPS = (
+        None,
+        {},
+        [],
+        True,
+        False,
+        'nan',
+        'inf',
+        '-inf',
+        float('nan'),
+        float('inf'),
+        float('-inf'),
+        10 ** 400,
+        'not-a-number',
+    )
+
+    def test_climate_set_target_temperature_rejects_invalid_and_accepts_valid(self):
+        d = ClimateDevice('0123456789abcdef', '127.0.0.1', LOCAL_KEY, version=3.3)
+        d.set_value = MagicMock()
+        for bad in self.INVALID_TEMPS:
+            with self.subTest(bad=bad):
+                d.set_value.reset_mock()
+                self.assertEqual(d.set_target_temperature(bad)['Err'], str(tinytuya.ERR_RANGE))
+                d.set_value.assert_not_called()
+
+        for good in (22, '22.5'):
+            with self.subTest(good=good):
+                d.set_value.reset_mock()
+                self.assertIs(d.set_target_temperature(good), d.set_value.return_value)
+                d.set_value.assert_called_once_with(d.DPS_SET_TEMP, good)
+
+    def test_towel_rail_set_target_temperature_rejects_invalid_and_accepts_valid(self):
+        d = TowelRailHeaterDevice('0123456789abcdef', '127.0.0.1', LOCAL_KEY, version=3.4)
+        d.set_value = MagicMock()
+        for bad in self.INVALID_TEMPS:
+            with self.subTest(bad=bad):
+                d.set_value.reset_mock()
+                self.assertEqual(d.set_target_temperature(bad)['Err'], str(tinytuya.ERR_RANGE))
+                d.set_value.assert_not_called()
+
+        for good, expected in ((22, 220), ('22.5', 225)):
+            with self.subTest(good=good):
+                d.set_value.reset_mock()
+                self.assertIs(d.set_target_temperature(good), d.set_value.return_value)
+                d.set_value.assert_called_once_with(d.DPS_SET_TEMP, expected)
 
 
 class TestDeviceLogContext(unittest.TestCase):

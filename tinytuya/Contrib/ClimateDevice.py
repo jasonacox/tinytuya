@@ -1,4 +1,6 @@
-from tinytuya.core import Device
+import math
+
+from tinytuya.core import Device, error_json, ERR_RANGE
 
 """
  Python module to interface with Tuya Portable Air Conditioner devices
@@ -96,17 +98,18 @@ class ClimateDevice(Device):
 
     def set_target_temperature(self, t):
         def is_float(f):
+            if isinstance(f, bool):
+                return False
             try:
-                float(f)
-                return True
-            except ValueError:
+                return math.isfinite(float(f))
+            except (ValueError, TypeError, OverflowError):
                 return False
 
         # non numeric values can confuse the unit
         if not is_float(t):
-            return
+            return error_json(ERR_RANGE, 'set_target_temperature: The temperature must be a number, for example 21.5.')
 
-        self.set_value(self.DPS_SET_TEMP, t)
+        return self.set_value(self.DPS_SET_TEMP, t)
 
     def get_operating_mode(self):
         status = self.status()["dps"]
