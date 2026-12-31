@@ -419,6 +419,21 @@ class TestXenonDevice(unittest.TestCase):
         d.status = MagicMock(return_value={'dps': {'20': True, '21': 'colour'}})
         self.assertEqual(d.white_percentage(), (None, None))
 
+    def test_colour_returns_none_when_colour_dp_is_none(self):
+        d = build_mock_bulb('B')
+        d.status = MagicMock(return_value={'dps': {'20': True, '21': 'white'}})
+        self.assertIsNone(d.colour_hsv())
+        self.assertIsNone(d.colour_rgb())
+        self.assertIsNone(d.colour_hsv(state={'colour': None}))
+
+    def test_set_brightness_when_colour_dp_is_none(self):
+        d = build_mock_bulb('B')
+        d.status = MagicMock(return_value={'dps': {'20': True, '21': 'colour'}})
+        d.set_hsv = MagicMock()
+        result = d.set_brightness(500)
+        self.assertEqual(result['Err'], str(tinytuya.ERR_STATE))
+        d.set_hsv.assert_not_called()
+
 
 class TestDecodePayloadNonDict(unittest.TestCase):
     def _make_v34_device(self):
