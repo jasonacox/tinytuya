@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### New features
+* **Server**: set `TINYTUYA_API_KEY` to require a key for API calls, and `LISTEN_HOST` to choose the address the server listens on. The web page asks for the key once, and the MQTT gateway uses the same variable. Both are off by default. See [Limit Access](server/README.md#limit-access). Via [#827](https://github.com/jasonacox/tinytuya/pull/827) by @mkranjcic.
+
 ### Bug fixes
 * **Cloud**: a missing region now raises `TypeError('Tuya Cloud region required')` instead of `AttributeError`. When Tuya Cloud denies a device list request or its reply is lost, `getdevices()` returns an error instead of crashing or returning a short list, and the MAC address lookup no longer raises. Via [#807](https://github.com/jasonacox/tinytuya/pull/807) by @mkranjcic.
 * **Cloud**: `getmapping()` now remembers that a product has no data points (error 2009) instead of asking Tuya Cloud again every time. Via [#821](https://github.com/jasonacox/tinytuya/pull/821) by @mkranjcic.

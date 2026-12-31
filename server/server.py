@@ -39,6 +39,7 @@ import threading
 import time
 import logging
 import json
+import hmac
 import socket
 try:
     import requests
@@ -92,6 +93,8 @@ SAVEDEVICEFILE = os.getenv("SAVEDEVICEFILE", "True").lower() == "true"
 DEBUGMODE = os.getenv("DEBUGMODE", "no").lower() == "yes"
 HOST = os.getenv("HOST", None)
 BROADCAST = os.getenv("BROADCAST", None)
+LISTEN_HOST = os.getenv("LISTEN_HOST", "")
+API_KEY = os.getenv("TINYTUYA_API_KEY", "")
 NETWORK = None
 
 # If HOST specified, set up broadcast address and calculate network
@@ -412,7 +415,32 @@ class handler(BaseHTTPRequestHandler):
         host, hostport = self.client_address[:2]
         return host
 
+    def _is_authorized(self):
+        if not API_KEY:
+            return True
+        expected = API_KEY.encode("utf-8")
+        auth_header = self.headers.get("Authorization", "")
+        if auth_header.startswith("Bearer "):
+            token = auth_header[7:].strip()
+            if hmac.compare_digest(token.encode("utf-8"), expected):
+                return True
+        api_key_header = self.headers.get("X-API-Key", "")
+        if api_key_header and hmac.compare_digest(api_key_header.encode("utf-8"), expected):
+            return True
+        return False
+
+    def _send_unauthorized(self):
+        message = json.dumps({"Error": "API key required. Send it in an X-API-Key header."})
+        self.send_response(401)
+        self.send_header('Content-type', 'application/json')
+        self.send_header('Content-Length', str(len(message)))
+        self.end_headers()
+        self.wfile.write(bytes(message, "utf8"))
+
     def do_POST(self):
+        if not self._is_authorized():
+            self._send_unauthorized()
+            return
         self.send_response(200)
         message = "Error"
         contenttype = 'application/json'
@@ -430,6 +458,19 @@ class handler(BaseHTTPRequestHandler):
         global serverstats, running
         global cloudcreds, cloudsync, cloudsyncdone
         global tuyadevices, newdevices
+
+        if not self._is_authorized():
+            # Allow unauthenticated static web UI assets (e.g. GET /)
+            fcontent, ftype = get_static(web_root, self.path)
+            if fcontent:
+                self.send_response(200)
+                self.send_header('Content-type', '{}'.format(ftype))
+                self.send_header('Content-Length', str(len(fcontent)))
+                self.end_headers()
+                self.wfile.write(fcontent)
+                return
+            self._send_unauthorized()
+            return
 
         self.send_response(200)
         message = "Error"
@@ -689,7 +730,12 @@ def api(port):
     log.debug("Started api server thread on %d", port)
     print(" - api %d Running" % port)
 
-    with ThreadingHTTPServer(('', port), handler) as server:
+    try:
+        server = ThreadingHTTPServer((LISTEN_HOST, port), handler)
+    except OSError as err:
+        print(" * ERROR: Unable to listen on %s:%d (%s). Check LISTEN_HOST and that the port is free." % (LISTEN_HOST or "localhost", port, err))
+        return
+    with server:
         try:
             # server.serve_forever()
             while running:
@@ -723,6 +769,10 @@ if __name__ == "__main__":
     print("   UDP Ports: %s%d%s, %s%d%s, %s%d%s" % (cyan, UDPPORT, dim, cyan, UDPPORTS, dim, cyan, UDPPORTAPP, dim))
     print("   TCP Port: %s%d%s" % (cyan, TCPPORT, dim))
     print("   API Port: %s%d%s" % (cyan, APIPORT, dim))
+    if LISTEN_HOST:
+        print("   Listen Host: %s%s%s" % (cyan, LISTEN_HOST, dim))
+    if API_KEY:
+        print("   API Auth: %sEnabled%s" % (cyan, dim))
     print("   Device File: %s%s%s" % (cyan, DEVICEFILE, dim))
     print("   Snapshot File: %s%s%s" % (cyan, SNAPSHOTFILE, dim))
     print("   Config File: %s%s%s" % (cyan, CONFIGFILE, dim))
@@ -748,8 +798,9 @@ if __name__ == "__main__":
     tuyaUDP7.start()
     apiServer.start()
 
-    print(" * API and UI Endpoint on http://localhost:%d" % APIPORT)
-    log.debug("Server URL http://localhost:%d" % APIPORT)
+    display_host = LISTEN_HOST or "localhost"
+    print(" * API and UI Endpoint on http://%s:%d" % (display_host, APIPORT))
+    log.debug("Server URL http://%s:%d" % (display_host, APIPORT))
 
     try:
         while(True):
@@ -852,6 +903,6 @@ if __name__ == "__main__":
         # Close down API thread
         print("Stopping threads...")
         log.debug("Stoppping threads")
-        requests.get('http://localhost:%d/stop' % APIPORT, timeout=5)
+        requests.get('http://%s:%d/stop' % (display_host, APIPORT), timeout=5)
     except Exception as err:
         log.error("Error in main loop: %s", err)
