@@ -419,6 +419,21 @@ class TestXenonDevice(unittest.TestCase):
         d.status = MagicMock(return_value={'dps': {'20': True, '21': 'colour'}})
         self.assertEqual(d.white_percentage(), (None, None))
 
+    def test_colour_returns_none_when_colour_dp_is_none(self):
+        d = build_mock_bulb('B')
+        d.status = MagicMock(return_value={'dps': {'20': True, '21': 'white'}})
+        self.assertIsNone(d.colour_hsv())
+        self.assertIsNone(d.colour_rgb())
+        self.assertIsNone(d.colour_hsv(state={'colour': None}))
+
+    def test_set_brightness_when_colour_dp_is_none(self):
+        d = build_mock_bulb('B')
+        d.status = MagicMock(return_value={'dps': {'20': True, '21': 'colour'}})
+        d.set_hsv = MagicMock()
+        result = d.set_brightness(500)
+        self.assertEqual(result['Err'], str(tinytuya.ERR_STATE))
+        d.set_hsv.assert_not_called()
+
 
 class TestDecodePayloadNonDict(unittest.TestCase):
     def _make_v34_device(self):
@@ -979,6 +994,32 @@ class TestWiFiDualMeterStatusData(unittest.TestCase):
         d.status.assert_called_once_with()
         printed = {next(iter(c.args[0])) for c in out.call_args_list}
         self.assertEqual(printed, {v['name'] + '_raw' for v in d.dps_data.values()})
+
+    def test_print_all_skips_values_the_meter_does_not_report(self):
+        d = WiFiDualMeterDevice('DEVICE_ID_HERE', 'IP_ADDRESS_HERE', LOCAL_KEY, version=3.3)
+        with patch('builtins.print') as out:
+            d.print_all({'dps': {'101': 1234}})
+        out.assert_called_once_with({'power_a_raw': 123.4, 'power_a_fmt': '123.4 W'})
+
+    def test_get_value_frequency_calibration(self):
+        d = WiFiDualMeterDevice('DEVICE_ID_HERE', 'IP_ADDRESS_HERE', LOCAL_KEY, version=3.3)
+        d.status = MagicMock()
+        status_data = {'dps': {'122': 1025}}
+        expected = {'frequency_calibration_raw': 1.025, 'frequency_calibration_fmt': '1.025 '}
+        self.assertEqual(d.get_value('122', status_data=status_data), expected)
+        self.assertEqual(d.get_frequency_calibration(status_data=status_data), expected)
+        d.status.assert_not_called()
+
+    def test_all_dps_constants_present_in_dps_data(self):
+        d = WiFiDualMeterDevice('DEVICE_ID_HERE', 'IP_ADDRESS_HERE', LOCAL_KEY, version=3.3)
+        dps_constants = [getattr(WiFiDualMeterDevice, name)
+                         for name in dir(WiFiDualMeterDevice) if name.startswith('DPS_')]
+        self.assertTrue(dps_constants)
+        status_data = {'dps': {dp: 1000 for dp in dps_constants}}
+        for dp in dps_constants:
+            self.assertIn(dp, d.dps_data)
+            res = d.get_value(dp, status_data=status_data)
+            self.assertIn(d.dps_data[dp]['name'] + '_raw', res)
 
 
 class TestAtorchTemperatureControllerStatusData(unittest.TestCase):
@@ -2234,6 +2275,49 @@ class TestConfiguredDeviceScanner(unittest.TestCase):
                     patch.object(wizard, 'wizard') as run:
                 runpy.run_module('tinytuya', run_name='__main__')
                 self.assertIs(run.call_args[1]['discover'], not bool(flag))
+
+    def test_wizard_handles_non_string_cloud_errors(self):
+        import io
+        import os
+        import tempfile
+        from contextlib import redirect_stdout
+        from tinytuya import wizard
+
+        creds = {
+            'apiKey': 'abcdefghijklmnop1234',
+            'apiSecret': '0123456789abcdef0123456789abcdef',
+            'apiRegion': 'us',
+            'apiDeviceID': '0123456789abcdef',
+        }
+        cases = (
+            ('cloud_error_payload_none', {'Error': 'Auth failed', 'Err': '913', 'Payload': None}, [], 'Check API Key and Secret', 'Auth failed', False),
+            ('cloud_error_payload_dict', {'Error': 'Err', 'Err': '913', 'Payload': {'code': 1010, 'msg': 'permission deny'}}, [], 'Check API Key and Secret', 'permission deny', True),
+            ('cloud_error_non_dict', 500, [], 'Check API Key and Secret', '500', False),
+            ('devices_payload_none', None, {'Error': 'Fetch failed', 'Err': '913', 'Payload': None}, 'Check DeviceID and Region', 'Fetch failed', False),
+            ('devices_payload_dict', None, {'Error': 'Err', 'Err': '913', 'Payload': {'code': 1010, 'msg': 'permission deny'}}, 'Check DeviceID and Region', 'permission deny', True),
+            ('devices_none', None, None, 'Check DeviceID and Region', 'Unknown Error', False),
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with patch.object(wizard, 'DEVICEFILE', os.path.join(tmpdir, 'devices.json')), \
+                    patch.object(wizard, 'CONFIGFILE', os.path.join(tmpdir, 'tinytuya.json')), \
+                    patch.object(wizard, 'SNAPSHOTFILE', os.path.join(tmpdir, 'snapshot.json')):
+                for name, cloud_err, devices_ret, expected_tail, expected_msg, expect_hint in cases:
+                    with self.subTest(case=name):
+                        mock_cloud = MagicMock()
+                        mock_cloud.error = cloud_err
+                        mock_cloud.getdevices.return_value = devices_ret
+                        out = io.StringIO()
+                        with patch.object(tinytuya, 'Cloud', return_value=mock_cloud), \
+                                redirect_stdout(out):
+                            wizard.wizard(color=False, assume_yes=True, credentials=creds)
+                        text = out.getvalue()
+                        self.assertIn('Error from Tuya server:', text)
+                        self.assertIn(expected_msg, text)
+                        self.assertIn(expected_tail, text)
+                        if expect_hint:
+                            self.assertIn('Hint:', text)
+                        else:
+                            self.assertNotIn('Hint:', text)
 
     def test_off_by_default_and_requires_poll(self):
         for kwargs in ({'poll_configured': False}, {'poll': False}):

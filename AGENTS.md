@@ -8,6 +8,15 @@ TinyTuya is a Python library to control Tuya-based WiFi smart devices over the l
 - **Version source of truth**: `version_tuple` in `tinytuya/core/core.py`. Bump only as part of a release, together with a `RELEASE.md` entry.
 - **Dependencies**: `requests`, `colorama`, and exactly one AES backend (cryptography / PyCryptodome / pyaes / PyCrypto), auto-selected in `tinytuya/core/crypto_helper.py`. Do not add hard dependencies. Never import a crypto library outside `crypto_helper.py` — use `AESCipher`, and gate GCM-dependent features on `CRYPTOLIB_HAS_GCM`.
 
+## Design Principle: Users and Developers First
+
+TinyTuya should be easy and intuitive, both for someone running the wizard for the first time and for a developer calling the library. If a change makes it harder or more confusing to use, it has failed, however good the code is.
+
+- **Good defaults**: the common case needs no extra options or steps. Add an option only when there is no good default.
+- **Clear errors**: say what went wrong in plain words and, where possible, what to do next. Never show a traceback for a device, network or cloud problem, and never return an empty or partial result as if it were complete.
+- **No surprises**: names, arguments, return values and output match the rest of the library.
+- **Try it as a user**: before opening a PR, run the command or call the method the way a user would. If the output changes, show it before and after in the PR.
+
 ## Build, Test, Lint
 
 ```bash
@@ -74,6 +83,7 @@ Give the reviewer this prompt, plus one or two questions about the riskiest part
 > 4. **Threads**: what happens when another thread sends, receives or closes at the same time?
 > 5. **Tests**: break the new code on purpose. Does a test fail? Could any test fail just because the machine is slow?
 > 6. **Scope**: what could be removed without losing the feature or fix?
+> 7. **Ease of use**: use the change as a new user or developer would. Is anything confusing, surprising or harder than before? Does each error say what to do next?
 >
 > Report only findings you reproduced, each with file, line, severity and a fix. List anything you could not test, such as behavior on real devices. End with **Approve** or **Request changes**.
 
