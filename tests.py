@@ -5026,6 +5026,29 @@ class TestCloud(unittest.TestCase):
         self.assertEqual(call.headers['sign'], _tuya_sign('1700000000000', 'GET', '/v1.0/token?grant_type=1'))
         self.assertNotIn('access_token', call.headers)
 
+    def test_getmapping_caches_empty_dict_on_unsupported_device(self):
+        c = self.start(TOKEN_REPLY, {'success': False, 'code': 2009, 'msg': 'not support this device'})
+        self.assertEqual(c.getmapping('p1', 'dev1'), {})
+        self.assertEqual(c.mappings['p1'], {})
+        # Second call for the same product_id must use the cached mapping without re-querying
+        self.assertEqual(c.getmapping('p1', 'dev1'), {})
+        self.assertEqual(len(self.server.calls), 2)
+
+    def test_getmapping_caches_empty_dict_on_code_2009_with_different_msg(self):
+        c = self.start(TOKEN_REPLY, {'success': False, 'code': 2009, 'msg': 'device unsupported'})
+        self.assertEqual(c.getmapping('p2', 'dev2'), {})
+        self.assertEqual(c.mappings['p2'], {})
+
+    def test_getmapping_returns_none_on_a_reply_that_is_not_a_dict(self):
+        c = self.start(TOKEN_REPLY, 'garbled', {'success': True, 'result': {}})
+        self.assertIsNone(c.getmapping('PID', 'DEVID'))
+        self.assertEqual(c.getmapping('PID', 'DEVID'), {})  # not cached, so the next call asks again
+
+    def test_getmapping_returns_none_on_other_cloud_error(self):
+        c = self.start(TOKEN_REPLY, {'success': False, 'code': 1106, 'msg': 'permission deny'})
+        self.assertIsNone(c.getmapping('p3', 'dev3'))
+        self.assertNotIn('p3', c.mappings)
+
     def test_post_signed_with_token_body_and_headers(self):
         c = self.start(TOKEN_REPLY, {'success': True, 'result': True})
         commands = {'commands': [{'code': 'switch_1', 'value': True}]}

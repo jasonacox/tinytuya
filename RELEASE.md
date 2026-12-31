@@ -4,6 +4,7 @@
 
 ### Bug fixes
 * **Cloud**: a missing region now raises `TypeError('Tuya Cloud region required')` instead of `AttributeError`. When Tuya Cloud denies a device list request or its reply is lost, `getdevices()` returns an error instead of crashing or returning a short list, and the MAC address lookup no longer raises. Via [#807](https://github.com/jasonacox/tinytuya/pull/807) by @mkranjcic.
+* **Cloud**: `getmapping()` now remembers that a product has no data points (error 2009) instead of asking Tuya Cloud again every time. Via [#821](https://github.com/jasonacox/tinytuya/pull/821) by @mkranjcic.
 * **Protocol v3.5**: a frame too short to hold a return code now raises `DecodeError` and is skipped, so a good reply behind it is still read. It raised `struct.error`, which dropped the connection and sent the command again. Decrypting empty data now raises `ValueError` with every crypto library. Via [#811](https://github.com/jasonacox/tinytuya/pull/811) by @mkranjcic.
 * **ClimateDevice & TowelRailHeaterDevice**: `set_target_temperature()` now returns an error for `None`, booleans, `nan`, `inf` and other values that are not a number, instead of raising an exception, sending them or silently ignoring them. For a valid temperature it returns the reply from the device. Via [#818](https://github.com/jasonacox/tinytuya/pull/818) by @mkranjcic.
 * **Setup Wizard**: a Tuya Cloud error that is not plain text is now shown instead of raising `TypeError`. Via [#814](https://github.com/jasonacox/tinytuya/pull/814) by @mkranjcic.
