@@ -3539,7 +3539,7 @@ class TestScannerRobustness(unittest.TestCase):
 
         def connect(dev):
             dev.sock, dev.write, dev.read = old_sock, True, False
-            dev.timeo = scanner.time.time() + 0.05
+            dev.timeo = scanner.time.time() + 5
             dev.retries = 0
 
         def write_data(dev):
@@ -3555,7 +3555,9 @@ class TestScannerRobustness(unittest.TestCase):
             return ([], [], [])
 
         snapshot = {'192.0.2.10': {'gwId': self.DEV_ID, 'version': '3.3', 'key': LOCAL_KEY, 'ip': '192.0.2.10'}}
-        with patch.object(scanner.PollDevice, 'connect', connect), \
+        # the fake clock keeps a slow machine from timing the device out before its first event
+        with patch.object(scanner, 'time', _FakeScanClock()), \
+                patch.object(scanner.PollDevice, 'connect', connect), \
                 patch.object(scanner.PollDevice, 'write_data', write_data), \
                 patch.object(scanner.PollDevice, 'read_data', read_data):
             self._run([], select_fn=select, discover=False, snapshot=snapshot)
