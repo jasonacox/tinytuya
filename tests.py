@@ -969,6 +969,32 @@ class TestWiFiDualMeterStatusData(unittest.TestCase):
         printed = {next(iter(c.args[0])) for c in out.call_args_list}
         self.assertEqual(printed, {v['name'] + '_raw' for v in d.dps_data.values()})
 
+    def test_print_all_skips_values_the_meter_does_not_report(self):
+        d = WiFiDualMeterDevice('DEVICE_ID_HERE', 'IP_ADDRESS_HERE', LOCAL_KEY, version=3.3)
+        with patch('builtins.print') as out:
+            d.print_all({'dps': {'101': 1234}})
+        out.assert_called_once_with({'power_a_raw': 123.4, 'power_a_fmt': '123.4 W'})
+
+    def test_get_value_frequency_calibration(self):
+        d = WiFiDualMeterDevice('DEVICE_ID_HERE', 'IP_ADDRESS_HERE', LOCAL_KEY, version=3.3)
+        d.status = MagicMock()
+        status_data = {'dps': {'122': 1025}}
+        expected = {'frequency_calibration_raw': 1.025, 'frequency_calibration_fmt': '1.025 '}
+        self.assertEqual(d.get_value('122', status_data=status_data), expected)
+        self.assertEqual(d.get_frequency_calibration(status_data=status_data), expected)
+        d.status.assert_not_called()
+
+    def test_all_dps_constants_present_in_dps_data(self):
+        d = WiFiDualMeterDevice('DEVICE_ID_HERE', 'IP_ADDRESS_HERE', LOCAL_KEY, version=3.3)
+        dps_constants = [getattr(WiFiDualMeterDevice, name)
+                         for name in dir(WiFiDualMeterDevice) if name.startswith('DPS_')]
+        self.assertTrue(dps_constants)
+        status_data = {'dps': {dp: 1000 for dp in dps_constants}}
+        for dp in dps_constants:
+            self.assertIn(dp, d.dps_data)
+            res = d.get_value(dp, status_data=status_data)
+            self.assertIn(d.dps_data[dp]['name'] + '_raw', res)
+
 
 class TestAtorchTemperatureControllerStatusData(unittest.TestCase):
     SAMPLE_DPS = {

@@ -15,6 +15,7 @@
 * **ThermostatDevice**: `setValue()` and `setValues()` no longer raise `TypeError` when `parseValue()` returns `False` for an unknown or invalid key; `setValue()` returns `False`, and `setValues()` validates all keys first and returns `False` without sending or queuing partial updates if any key is invalid or the dictionary is empty. Via [#809](https://github.com/jasonacox/tinytuya/pull/809) by @mkranjcic.
 * **BulbDevice**: `colour_hsv()` and `colour_rgb()` now return `None` when the bulb does not report its colour, and `set_brightness()` returns error 906. All three raised `TypeError`. Via [#822](https://github.com/jasonacox/tinytuya/pull/822) by @mkranjcic.
 * **AtorchTemperatureControllerDevice**: `get_temp()`, `get_state()`, and `get_energy_consumption()` now accept and forward `status_data` so they do not issue extra `status()` queries, and all getters return `None` when the data does not include the value, such as after an error or in a partial update. Via [#810](https://github.com/jasonacox/tinytuya/pull/810) by @mkranjcic.
+* **WiFiDualMeterDevice**: added `get_frequency_calibration()`; `get_value('122')` raised `KeyError`. `print_all()` now skips values the meter does not report instead of raising `KeyError`. Via [#819](https://github.com/jasonacox/tinytuya/pull/819) by @mkranjcic.
 
 ## v1.22.1 - Connection & Device Fixes
 
