@@ -48,7 +48,7 @@
 import colorsys
 
 from .core import Device, log
-from .core import error_json, ERR_JSON, ERR_FUNCTION # ERR_RANGE, ERR_STATE, ERR_TIMEOUT
+from .core import error_json, ERR_JSON, ERR_FUNCTION, ERR_STATE # ERR_RANGE, ERR_TIMEOUT
 
 # pylint: disable=R0904
 class BulbDevice(Device):
@@ -701,8 +701,10 @@ class BulbDevice(Device):
         else:
             # for colour mode use hsv to increase brightness
             value = brightness / float(self.dpset['value_max'])
-            (h, s, v) = self.colour_hsv(state=state, nowait=nowait)
-            return self.set_hsv(h, s, value, nowait=nowait)
+            hsv = self.colour_hsv(state=state, nowait=nowait)
+            if hsv is None:
+                return error_json(ERR_STATE, 'set_brightness: The bulb did not report its colour. Set a colour first, for example with set_hsv().')
+            return self.set_hsv(hsv[0], hsv[1], value, nowait=nowait)
 
     def set_colourtemp_percentage(self, colourtemp=100, nowait=False):
         """
@@ -794,6 +796,8 @@ class BulbDevice(Device):
         hexvalue = self.get_value('colour', state=state, nowait=nowait)
         if isinstance( hexvalue, dict ):
             return hexvalue # Error
+        if hexvalue is None: # not reported by this bulb
+            return None
         return BulbDevice.hexvalue_to_rgb(hexvalue, self.dpset['value_hexformat'])
 
     def colour_hsv(self, state=None, nowait=False):
@@ -801,6 +805,8 @@ class BulbDevice(Device):
         hexvalue = self.get_value('colour', state=state, nowait=nowait)
         if isinstance( hexvalue, dict ):
             return hexvalue # Error
+        if hexvalue is None: # not reported by this bulb
+            return None
         return BulbDevice.hexvalue_to_hsv(hexvalue, self.dpset['value_hexformat'])
 
     def state(self, nowait=False):

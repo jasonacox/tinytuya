@@ -649,14 +649,14 @@ Return raw colour temperature value.
 Return colour temperature as a percentage.
 
 #### `colour_rgb(state=None, nowait=False)`
-Return current colour as `(r, g, b)` tuple (0–255 each).
+Return current colour as `(r, g, b)` tuple (0–255 each), or `None` if the bulb does not report it.
 
 ```python
 r, g, b = d.colour_rgb()
 ```
 
 #### `colour_hsv(state=None, nowait=False)`
-Return current colour as `(h, s, v)` tuple (0.0–1.0 each).
+Return current colour as `(h, s, v)` tuple (0.0–1.0 each), or `None` if the bulb does not report it.
 
 ```python
 h, s, v = d.colour_hsv()

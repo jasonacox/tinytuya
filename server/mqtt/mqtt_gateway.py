@@ -38,6 +38,8 @@ TOPIC = "tinytuya"
 BROKER = "localhost"
 BROKERPORT = "1883"
 APIPORT = 8888
+API_KEY = os.getenv("TINYTUYA_API_KEY", "")  # same key as server.py, if it has one
+HEADERS = {"X-API-Key": API_KEY} if API_KEY else {}
 
 # Check for Environmental Overrides
 debugmode = os.getenv("DEBUG", "no")
@@ -103,7 +105,7 @@ def getdevices():
     data = {}
     try:
         url = "http://localhost:" + str(APIPORT) + "/devices"
-        with requests.get(url) as response:
+        with requests.get(url, headers=HEADERS) as response:
             response.raise_for_status()
             data = response.json()
     except:
@@ -120,7 +122,7 @@ def get_status(id):
     session = get_session()
     try:
         url = "http://localhost:" + str(APIPORT) + "/status/" + id
-        with session.get(url) as response:
+        with session.get(url, headers=HEADERS) as response:
             response.raise_for_status()
             data = response.json()
         status_raw = data['dps']
@@ -153,7 +155,7 @@ def get_status_all(sdevices):
 def set_dps(url):
     try:
         url = "http://localhost:" + str(APIPORT) + "/set/" + url
-        with requests.get(url) as response:
+        with requests.get(url, headers=HEADERS) as response:
             response.raise_for_status()
             data = response.json()
     except:
