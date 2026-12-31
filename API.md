@@ -775,6 +775,7 @@ c = tinytuya.Cloud(
     apiSecret='xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx',
     apiDeviceID='xxxxxxxxxxxxxxxxxxID',  # Optional – one of your device IDs
     configFile='tinytuya.json',    # Optional – load credentials from file
+    timeout=15,                    # Optional – seconds to wait for Tuya Cloud
 )
 
 # Or load credentials automatically from tinytuya.json:
