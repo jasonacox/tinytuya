@@ -73,7 +73,7 @@ except:
 import tinytuya
 from tinytuya import scanner
 
-BUILD = "p18"
+BUILD = "p19"
 
 # Defaults from Environment
 APIPORT = int(os.getenv("APIPORT", "8888"))
@@ -147,6 +147,7 @@ serverstats['start'] = int(time.time())      # Timestamp for Start
 running = True
 tuyadevices = []
 deviceslist = {}
+_devices_lock = threading.RLock()
 newdevices = []
 retrydevices = {}
 retrytimer = 0
@@ -155,6 +156,7 @@ forcescan = False
 forcescandone = True
 cloudsync = False
 cloudsyncdone = True
+cloudsyncerror = None  # why the last cloud sync failed
 cloudcreds = True
 
 # Terminal formatting
@@ -164,7 +166,9 @@ cloudcreds = True
 
 def tuyaLookup(deviceid):
     #  Function to Lookup Tuya device info by (id) returning (name, key)
-    for i in tuyadevices:
+    with _devices_lock:
+        devices_snap = list(tuyadevices)
+    for i in devices_snap:
         if i["id"] == deviceid:
             if "mac" in i:
                 return (i["name"], i["key"], i["mac"])
@@ -174,7 +178,9 @@ def tuyaLookup(deviceid):
 
 def isRegistered(deviceid):
     # Check if a device ID exists in the registered devices list (tuyadevices)
-    for i in tuyadevices:
+    with _devices_lock:
+        devices_snap = list(tuyadevices)
+    for i in devices_snap:
         if isinstance(i, dict) and i.get("id") == deviceid:
             return True
     return False
@@ -186,19 +192,23 @@ def deviceError(deviceid):
     return {"Error": "Device ID not found.", "id": deviceid}
 
 def appenddevice(newdevice, devices):
-    if newdevice["id"] in devices:
-        return True
-    devices[newdevice["id"]] = newdevice
-    return False
+    with _devices_lock:
+        if newdevice["id"] in devices:
+            return True
+        devices[newdevice["id"]] = newdevice
+        return False
 
 def offlineDevices():
     # return undiscovered devices
     offline={}
-    for d in tuyadevices:
+    with _devices_lock:
+        tuyadevices_snap = list(tuyadevices)
+        deviceslist_snap = dict(deviceslist)
+    for d in tuyadevices_snap:
         if type(d) != dict:
             continue
         id = d["id"]
-        if id not in deviceslist:
+        if id not in deviceslist_snap:
             offline[id] = {}
             offline[id]["name"] = d["name"] 
             if "mac" in d:
@@ -254,10 +264,12 @@ def tuyaSaveJson():
     if not SAVEDEVICEFILE:
         return False
 
+    with _devices_lock:
+        devices_snap = list(tuyadevices)
     try:
         with open(DEVICEFILE, 'w') as f:
-            json.dump(tuyadevices, f, indent=4)
-        log.debug("saved=%s [%d devices]", DEVICEFILE, len(tuyadevices))
+            json.dump(devices_snap, f, indent=4)
+        log.debug("saved=%s [%d devices]", DEVICEFILE, len(devices_snap))
     except:
         return False
 
@@ -285,7 +297,7 @@ if cloudconfig['apiKey'] == '' or cloudconfig['apiSecret'] == '' or cloudconfig[
     cloudcreds = False
 
 def tuyaCloudRefresh():
-    global tuyadevices
+    global tuyadevices, cloudsyncerror
     print(" + Cloud Refresh Requested")
     log.debug("Calling Cloud Refresh")
     if cloudconfig['apiKey'] == '' or cloudconfig['apiSecret'] == '' or cloudconfig['apiRegion'] == '' or cloudconfig['apiDeviceID'] == '':
@@ -293,22 +305,40 @@ def tuyaCloudRefresh():
         return {'Error': 'Cloud API config missing'}
 
     cloud = tinytuya.Cloud( **cloudconfig )
+    with _devices_lock:
+        old_devices = list(tuyadevices)
     # on auth error, getdevices() will implode
-    if cloud.error:
-        return cloud.error
-    tuyadevices = cloud.getdevices(verbose=False, oldlist=tuyadevices, include_map=True)
+    new_devices = cloud.error or cloud.getdevices(verbose=False, oldlist=old_devices, include_map=True)
+    if not isinstance(new_devices, list):
+        # an error: keep the current devices and their local keys
+        cloudsyncerror = f"{new_devices['Error']}: {new_devices['Payload']}"
+        print(f" - Cloud Refresh Failed: {cloudsyncerror}")
+        return new_devices
+    cloudsyncerror = None
+    with _devices_lock:
+        tuyadevices = new_devices
+        devices_snap = list(tuyadevices)
     tuyaSaveJson()
-    print(f" - Cloud Refresh Complete: {len(tuyadevices)} devices")
-    return {'devices': tuyadevices}
+    print(f" - Cloud Refresh Complete: {len(devices_snap)} devices")
+    return {'devices': devices_snap}
 
 def getDeviceIdByName(name):
     id = False
     nameuq = urllib.parse.unquote(name)
-    for key in deviceslist:
-        if deviceslist[key]['name'] == nameuq:
-            id = deviceslist[key]['id']
+    with _devices_lock:
+        devices_snap = dict(deviceslist)
+    for key in devices_snap:
+        if devices_snap[key]['name'] == nameuq:
+            id = devices_snap[key]['id']
             break
     return (id)
+
+def _resolve_device(dev_id):
+    with _devices_lock:
+        if dev_id not in deviceslist:
+            dev_id = getDeviceIdByName(dev_id)
+        dev_info = dict(deviceslist[dev_id]) if dev_id in deviceslist else None
+    return dev_id, dev_info
 
 # Threads
 def tuyalisten(port):
@@ -384,12 +414,13 @@ def tuyalisten(port):
         result["forced"] = False
 
         # add device if new
-        if not appenddevice(result, deviceslist):
-            # Added device to list
-            if dname == "" and dkey == "" and result["id"] not in newdevices:
-                # If fetching the key failed, save it to retry later
-                retrydevices[result["id"]] = RETRYCOUNT
-                newdevices.append(result["id"])
+        with _devices_lock:
+            if not appenddevice(result, deviceslist):
+                # Added device to list
+                if dname == "" and dkey == "" and result["id"] not in newdevices:
+                    # If fetching the key failed, save it to retry later
+                    retrydevices[result["id"]] = RETRYCOUNT
+                    newdevices.append(result["id"])
     print(' - tuyalisten', port, 'Exit')
     log.debug("tuyalisten server thread on %d stopped", port)
 
@@ -456,7 +487,7 @@ class handler(BaseHTTPRequestHandler):
         global cloudconfig, deviceslist
         global forcescan, forcescandone
         global serverstats, running
-        global cloudcreds, cloudsync, cloudsyncdone
+        global cloudcreds, cloudsync, cloudsyncdone, cloudsyncerror
         global tuyadevices, newdevices
 
         if not self._is_authorized():
@@ -476,7 +507,8 @@ class handler(BaseHTTPRequestHandler):
         message = "Error"
         contenttype = 'application/json'
         if self.path == '/devices':
-            message = json.dumps(deviceslist)
+            with _devices_lock:
+                message = json.dumps(deviceslist)
         elif self.path == '/help':
             # show available commands
             cmds = [("/devices","List all devices discovered with metadata"),
@@ -503,6 +535,7 @@ class handler(BaseHTTPRequestHandler):
             serverstats['cloudcreds'] = cloudcreds
             serverstats['cloudsync'] = cloudsync
             serverstats['cloudsyncdone'] = cloudsyncdone
+            serverstats['cloudsyncerror'] = cloudsyncerror
             serverstats['forcescan'] = forcescan
             serverstats['forcescandone'] = forcescandone
             message = json.dumps(serverstats)
@@ -520,10 +553,11 @@ class handler(BaseHTTPRequestHandler):
                     dpsValue = dpsValue.split('"')[1]
                 elif dpsValue.isnumeric():
                     dpsValue = int(dpsValue)
-                if(id not in deviceslist):
-                    id = getDeviceIdByName(id)
+                id, dev_info = _resolve_device(id)
                 if not dpsKey.isnumeric():
-                    for x in tuyadevices:
+                    with _devices_lock:
+                        tuyadevices_snap = list(tuyadevices)
+                    for x in tuyadevices_snap:
                         if x['id'] == id:
                             if 'mapping' in x:
                                 for i in x['mapping']:
@@ -531,9 +565,9 @@ class handler(BaseHTTPRequestHandler):
                                         dpsKey = i
                                         break
                 log.debug("Set dpsKey: %s dpsValue: %s" % (dpsKey,dpsValue))
-                if(id in deviceslist):
-                    d = tinytuya.OutletDevice(id, deviceslist[id]["ip"], deviceslist[id]["key"])
-                    d.set_version(float(deviceslist[id]["version"]))
+                if dev_info is not None:
+                    d = tinytuya.OutletDevice(id, dev_info["ip"], dev_info["key"])
+                    d.set_version(float(dev_info["version"]))
                     message = formatreturn(d.set_value(dpsKey,dpsValue,nowait=True))
                     d.close()
                 else:
@@ -544,10 +578,9 @@ class handler(BaseHTTPRequestHandler):
                 log.debug("Syntax error in set command URL: %s" % self.path)
         elif self.path.startswith('/device/'):
             id = self.path.split('/device/')[1]
-            if(id not in deviceslist):
-                id = getDeviceIdByName(id)
-            if(id in deviceslist):
-                message = json.dumps(deviceslist[id])
+            id, dev_info = _resolve_device(id)
+            if dev_info is not None:
+                message = json.dumps(dev_info)
             else:
                 jout={}
                 [name, key, mac] = tuyaLookup(id) 
@@ -570,12 +603,11 @@ class handler(BaseHTTPRequestHandler):
                     id = ""
                     message = json.dumps({"Error": "Invalid syntax in turnoff command.", "url": self.path})
                     log.debug("Syntax error in in turnoff command: %s" % self.path)
-            if(id not in deviceslist):
-                id = getDeviceIdByName(id)
-            if id in deviceslist:
+            id, dev_info = _resolve_device(id)
+            if dev_info is not None:
                 try:
-                    d = tinytuya.OutletDevice(id, deviceslist[id]["ip"], deviceslist[id]["key"])
-                    d.set_version(float(deviceslist[id]["version"]))
+                    d = tinytuya.OutletDevice(id, dev_info["ip"], dev_info["key"])
+                    d.set_version(float(dev_info["version"]))
                     message = formatreturn(d.turn_off(switch=sw, nowait=True))
                     d.close()
                 except:
@@ -595,12 +627,11 @@ class handler(BaseHTTPRequestHandler):
                     id = ""
                     message = json.dumps({"Error": "Invalid syntax in delayoff command.", "url": self.path})
                     log.debug("Syntax error in in delayoff command: %s" % self.path)
-            if(id not in deviceslist):
-                id = getDeviceIdByName(id)
-            if id in deviceslist:
+            id, dev_info = _resolve_device(id)
+            if dev_info is not None:
                 try:
-                    d = tinytuya.OutletDevice(id, deviceslist[id]["ip"], deviceslist[id]["key"])
-                    d.set_version(float(deviceslist[id]["version"]))
+                    d = tinytuya.OutletDevice(id, dev_info["ip"], dev_info["key"])
+                    d.set_version(float(dev_info["version"]))
 
                     timer = threading.Timer(int(delay), delayoff, args = (d, sw))
                     timer.start()
@@ -622,12 +653,11 @@ class handler(BaseHTTPRequestHandler):
                     id = ""
                     message = json.dumps({"Error": "Invalid syntax in turnon command.", "url": self.path})
                     log.debug("Syntax error in turnon command URL: %s" % self.path)
-            if(id not in deviceslist):
-                id = getDeviceIdByName(id)
-            if id in deviceslist:
+            id, dev_info = _resolve_device(id)
+            if dev_info is not None:
                 try:
-                    d = tinytuya.OutletDevice(id, deviceslist[id]["ip"], deviceslist[id]["key"])
-                    d.set_version(float(deviceslist[id]["version"]))
+                    d = tinytuya.OutletDevice(id, dev_info["ip"], dev_info["key"])
+                    d.set_version(float(dev_info["version"]))
                     message = formatreturn(d.turn_on(switch=sw, nowait=True))
                     d.close()
                 except:
@@ -638,24 +668,27 @@ class handler(BaseHTTPRequestHandler):
                 log.debug("Device not available: %s" % id)
         elif self.path == '/numdevices':
             jout = {}
-            jout["found"] = len(deviceslist)
-            jout["registered"] = len(tuyadevices)
+            with _devices_lock:
+                jout["found"] = len(deviceslist)
+                jout["registered"] = len(tuyadevices)
             jout["forcescan"] = forcescan
             jout["forcescandone"] = forcescandone
             jout["cloudsync"] = cloudsync
             jout["cloudsyncdone"] = cloudsyncdone
+            jout["cloudsyncerror"] = cloudsyncerror
             jout["cloudcreds"] = cloudcreds
             message = json.dumps(jout)
         elif self.path.startswith('/status/'):
             id = self.path.split('/status/')[1]
-            if(id not in deviceslist):
-                id = getDeviceIdByName(id)
-            if(id in deviceslist):
+            id, dev_info = _resolve_device(id)
+            if dev_info is not None:
                 try:
-                    d = tinytuya.OutletDevice(id, deviceslist[id]["ip"], deviceslist[id]["key"])
-                    d.set_version(float(deviceslist[id]["version"]))
+                    d = tinytuya.OutletDevice(id, dev_info["ip"], dev_info["key"])
+                    d.set_version(float(dev_info["version"]))
                     response = d.status()
-                    for x in tuyadevices:
+                    with _devices_lock:
+                        tuyadevices_snap = list(tuyadevices)
+                    for x in tuyadevices_snap:
                         if x['id'] == id:
                             if 'mapping' in x:
                                 response["dps_mapping"] = x['mapping']
@@ -673,6 +706,7 @@ class handler(BaseHTTPRequestHandler):
         elif self.path == '/sync':
             if cloudconfig['apiKey'] == '' or cloudconfig['apiSecret'] == '' or cloudconfig['apiRegion'] == '' or cloudconfig['apiDeviceID'] == '':
                 message = json.dumps({"Error": "Cloud API config missing."})
+                cloudsyncerror = "Cloud API config missing. Run the TinyTuya wizard, then restart the server."
                 log.debug("Cloud API config missing")
             else:
                 message = json.dumps({"OK": "Cloud Sync Started."})
@@ -804,7 +838,9 @@ if __name__ == "__main__":
 
     try:
         while(True):
-            log.debug("Discovered Devices: %d   " % len(deviceslist))
+            with _devices_lock:
+                num_discovered = len(deviceslist)
+            log.debug("Discovered Devices: %d   " % num_discovered)
             if forcescan:
                 print(" + ForceScan: Scan for new devices started...")
                 forcescan = False
@@ -812,11 +848,13 @@ if __name__ == "__main__":
                 # def devices(verbose=False, scantime=None, color=True, poll=True, forcescan=False, byID=False, show_timer=None, 
                 #   discover=True, wantips=None, wantids=None, snapshot=None, assume_yes=False, tuyadevices=[], 
                 #   maxdevices=0)
+                with _devices_lock:
+                    tuyadevices_snap = list(tuyadevices)
                 try:
                     if NETWORK:
-                        found = scanner.devices(forcescan=[NETWORK], verbose=False, discover=False, assume_yes=True, tuyadevices=tuyadevices)
+                        found = scanner.devices(forcescan=[NETWORK], verbose=False, discover=False, assume_yes=True, tuyadevices=tuyadevices_snap)
                     else:
-                        found = scanner.devices(forcescan=True, verbose=False, discover=False, assume_yes=True, tuyadevices=tuyadevices)
+                        found = scanner.devices(forcescan=True, verbose=False, discover=False, assume_yes=True, tuyadevices=tuyadevices_snap)
                 except Exception as err:
                     log.error(f"Error during scanner.devices() {err}")
                     found = []
@@ -845,19 +883,21 @@ if __name__ == "__main__":
                     result["forced"] = True
 
                     # add device if new
-                    if not appenddevice(result, deviceslist):
-                        # Added device to list
-                        if dname == "" and dkey == "" and result["id"] not in newdevices:
-                            # If fetching the key failed, save it to retry later
-                            retrydevices[result["id"]] = RETRYCOUNT
-                            newdevices.append(result["id"])
+                    with _devices_lock:
+                        if not appenddevice(result, deviceslist):
+                            # Added device to list
+                            if dname == "" and dkey == "" and result["id"] not in newdevices:
+                                # If fetching the key failed, save it to retry later
+                                retrydevices[result["id"]] = RETRYCOUNT
+                                newdevices.append(result["id"])
 
             if cloudsync:
                 cloudsync = False
                 cloudsyncdone = False
                 tuyaCloudRefresh()
                 cloudsyncdone = True
-                print(" - Cloud Sync Complete")
+                if not cloudsyncerror:
+                    print(" - Cloud Sync Complete")
                 retrytimer = time.time() + RETRYTIME
                 retrydevices['*'] = 1
 
@@ -880,18 +920,20 @@ if __name__ == "__main__":
 
                         if dname != "" or dkey != "":
                             #print('found!', devid, dname, dkey)
-                            deviceslist[devid]['name'] = dname
-                            deviceslist[devid]['key'] = dkey
-                            deviceslist[devid]['mac'] = mac
-                            found.append(devid)
-                            if devid in retrydevices:
-                                del retrydevices[devid]
+                            with _devices_lock:
+                                if devid in deviceslist:
+                                    deviceslist[devid]['name'] = dname
+                                    deviceslist[devid]['key'] = dkey
+                                    deviceslist[devid]['mac'] = mac
+                                found.append(devid)
+                                if devid in retrydevices:
+                                    del retrydevices[devid]
                     for devid in found:
                         newdevices.remove(devid)
 
                     # Decrement retry count
                     expired = []
-                    for devid in retrydevices:
+                    for devid in list(retrydevices):  # /sync can add to it meanwhile
                         retrydevices[devid] -= 1
                         if retrydevices[devid] < 1:
                             expired.append(devid)

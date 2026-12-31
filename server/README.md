@@ -130,6 +130,12 @@ The UI at http://localhost:8888 allows you to view and control the devices.
 
 ## Release Notes
 
+### p19 - Safer Cloud Sync and Access Control
+
+* A failed cloud sync no longer replaces `devices.json` and its local keys with the error. The control panel, the console, and `cloudsyncerror` in `/numdevices` and `/stats` now show why it failed. Found and first fixed by @caioffs in [#782](https://github.com/jasonacox/tinytuya/pull/782).
+* Requests that arrive while devices are being discovered no longer fail with `RuntimeError`. Via [#825](https://github.com/jasonacox/tinytuya/pull/825) by @mkranjcic.
+* New `TINYTUYA_API_KEY` and `LISTEN_HOST` settings, see [Limit Access](#limit-access). Via [#827](https://github.com/jasonacox/tinytuya/pull/827) by @mkranjcic.
+
 ### p18 - Static Files Stay Inside the Web Folder
 
 * The control panel's static file handler now resolves each requested path and refuses anything outside `server/web`. Before, a request such as `/../tinytuya.json` or `//etc/passwd` could read files outside the web folder, including the cloud credentials and device keys. Via [#767](https://github.com/jasonacox/tinytuya/pull/767).

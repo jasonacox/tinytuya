@@ -2758,6 +2758,236 @@ class TestServerStaticFiles(unittest.TestCase):
         self.assertEqual(self.get_static(self.web, '/creds.json'), (None, None))
 
 
+class TestServerDevicesLock(unittest.TestCase):
+    """server/server.py must protect deviceslist and tuyadevices with _devices_lock
+    and never hold the lock across blocking network I/O."""
+
+    @classmethod
+    def setUpClass(cls):
+        import ast, os
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'server', 'server.py')
+        with open(path, encoding='utf-8') as f:
+            tree = ast.parse(f.read())
+        wanted_funcs = {
+            'tuyaLookup', 'isRegistered', 'deviceError', 'appenddevice',
+            'offlineDevices', 'formatreturn', 'tuyaSaveJson',
+            'tuyaCloudRefresh', 'getDeviceIdByName', '_resolve_device',
+        }
+        nodes = []
+        for n in tree.body:
+            if isinstance(n, ast.Assign) and any(
+                isinstance(t, ast.Name) and t.id == '_devices_lock' for t in n.targets
+            ):
+                nodes.append(n)
+            elif isinstance(n, ast.FunctionDef) and n.name in wanted_funcs:
+                nodes.append(n)
+            elif isinstance(n, ast.ClassDef) and n.name == 'handler':
+                nodes.append(n)
+        cls.code = compile(ast.Module(body=nodes, type_ignores=[]), path, 'exec')
+
+    def _make_ns(self, devicefile='devices.json'):
+        import io, json, logging, os, threading, time, urllib.parse
+        from http.server import BaseHTTPRequestHandler
+        ns = {
+            'threading': threading,
+            'json': json,
+            'urllib': urllib,
+            'time': time,
+            'os': os,
+            'log': logging.getLogger('tinytuya.test.server'),
+            'tinytuya': tinytuya,
+            'BaseHTTPRequestHandler': BaseHTTPRequestHandler,
+            'HAS_PSUTIL': False,
+            'SAVEDEVICEFILE': True,
+            'DEVICEFILE': devicefile,
+            'RETRYTIME': 30,
+            'tuyadevices': [],
+            'deviceslist': {},
+            'newdevices': [],
+            'retrydevices': {},
+            'retrytimer': 0,
+            'cloudconfig': {'apiKey': 'k', 'apiSecret': 's', 'apiRegion': 'us', 'apiDeviceID': 'd'},
+            'forcescan': False,
+            'forcescandone': True,
+            'cloudsync': False,
+            'cloudsyncdone': True,
+            'cloudsyncerror': None,
+            'API_KEY': '',
+            'cloudcreds': True,
+            'running': True,
+            'serverstats': {'gets': 0, 'errors': 0, 'timeout': 0, 'api': {}},
+            'get_static': lambda root, p: (None, None),
+            'web_root': '',
+            'print': lambda *a, **kw: None,
+        }
+        exec(self.code, ns)
+        return ns
+
+    def _run_get(self, ns, path):
+        import io
+        h = ns['handler'].__new__(ns['handler'])
+        h.path = path
+        h.wfile = io.BytesIO()
+        h.send_response = MagicMock()
+        h.send_header = MagicMock()
+        h.end_headers = MagicMock()
+        h.do_GET()
+        return h.wfile.getvalue().decode('utf-8')
+
+    def _can_acquire_from_other_thread(self, lock):
+        import threading
+        result = [False]
+        def probe():
+            acquired = lock.acquire(blocking=False)
+            if acquired:
+                lock.release()
+            result[0] = acquired
+        t = threading.Thread(target=probe)
+        t.start()
+        t.join(timeout=2.0)
+        return result[0]
+
+    def test_concurrent_reads_and_mutations_no_runtime_error(self):
+        import json, os, tempfile, threading
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        devfile = os.path.join(tmp.name, 'devices.json')
+        ns = self._make_ns(devicefile=devfile)
+        errors = []
+        stop = threading.Event()
+
+        def writer():
+            try:
+                i = 0
+                while not stop.is_set():
+                    dev_id = 'dev_%d' % (i % 40)
+                    ns['appenddevice']({'id': dev_id, 'name': 'Plug %d' % i, 'ip': '192.0.2.1', 'key': 'k', 'version': '3.3'}, ns['deviceslist'])
+                    with ns['_devices_lock']:
+                        if i % 3 == 0 and len(ns['deviceslist']) > 10:
+                            k = next(iter(ns['deviceslist']))
+                            del ns['deviceslist'][k]
+                        ns['tuyadevices'] = [{'id': 'reg_%d' % (j % 20), 'name': 'Reg %d' % j, 'key': 'k', 'mac': 'aa:bb'} for j in range(15)]
+                    i += 1
+            except Exception as exc:
+                errors.append(exc)
+
+        def reader():
+            try:
+                while not stop.is_set():
+                    ns['tuyaLookup']('reg_1')
+                    ns['isRegistered']('reg_1')
+                    ns['offlineDevices']()
+                    ns['getDeviceIdByName']('Plug 1')
+                    ns['tuyaSaveJson']()
+                    body = self._run_get(ns, '/devices')
+                    json.loads(body)
+                    self._run_get(ns, '/numdevices')
+                    self._run_get(ns, '/offline')
+            except Exception as exc:
+                errors.append(exc)
+
+        threads = [threading.Thread(target=writer) for _ in range(2)] + [threading.Thread(target=reader) for _ in range(3)]
+        for t in threads:
+            t.start()
+        stop.wait(0.3)
+        stop.set()
+        for t in threads:
+            t.join(timeout=5.0)
+        self.assertEqual(errors, [])
+
+    def test_lock_not_held_across_cloud_getdevices_io(self):
+        import os, tempfile
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        ns = self._make_ns(devicefile=os.path.join(tmp.name, 'devices.json'))
+        ns['tuyadevices'] = [{'id': 'old1', 'name': 'Old', 'key': 'k'}]
+        lock_free_during_io = [False]
+
+        class FakeCloud:
+            error = None
+            def __init__(self, **kwargs):
+                pass
+            def getdevices(self, verbose=False, oldlist=None, include_map=True):
+                lock_free_during_io[0] = self_outer._can_acquire_from_other_thread(ns['_devices_lock'])
+                return [{'id': 'new1', 'name': 'New', 'key': 'k2'}]
+
+        self_outer = self
+        with patch.object(tinytuya, 'Cloud', FakeCloud):
+            res = ns['tuyaCloudRefresh']()
+
+        self.assertTrue(lock_free_during_io[0], '_devices_lock must not be held during cloud.getdevices()')
+        self.assertEqual(res, {'devices': [{'id': 'new1', 'name': 'New', 'key': 'k2'}]})
+        self.assertEqual(ns['tuyadevices'], [{'id': 'new1', 'name': 'New', 'key': 'k2'}])
+
+    def test_denied_cloud_sync_keeps_the_saved_devices(self):
+        import json, os, tempfile
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        devfile = os.path.join(tmp.name, 'devices.json')
+        devices = [{'id': 'dev1', 'name': 'Lamp', 'key': 'k1'}]
+        with open(devfile, 'w') as f:
+            json.dump(devices, f)
+        ns = self._make_ns(devicefile=devfile)
+        ns['tuyadevices'] = list(devices)
+        denied = {'Error': 'Error Response from Tuya Cloud', 'Err': '913', 'Payload': 'permission deny'}
+        cloud = MagicMock(return_value=MagicMock(error=None, getdevices=MagicMock(return_value=denied)))
+        with patch.object(tinytuya, 'Cloud', cloud):
+            self.assertEqual(ns['tuyaCloudRefresh'](), denied)
+        self.assertEqual(ns['tuyadevices'], devices)
+        with open(devfile) as f:
+            self.assertEqual(json.load(f), devices)
+        self.assertEqual(ns['cloudsyncerror'], 'Error Response from Tuya Cloud: permission deny')
+        cloud.return_value.getdevices.return_value = devices
+        with patch.object(tinytuya, 'Cloud', cloud):
+            ns['tuyaCloudRefresh']()
+        self.assertIsNone(ns['cloudsyncerror'])
+
+    def test_lock_not_held_across_device_status_and_set_value_io(self):
+        import json
+        ns = self._make_ns()
+        ns['deviceslist']['dev1'] = {'id': 'dev1', 'name': 'Lamp', 'ip': '192.0.2.10', 'key': '0123456789abcdef', 'version': '3.3'}
+        ns['tuyadevices'] = [{'id': 'dev1', 'name': 'Lamp', 'key': '0123456789abcdef', 'mapping': {'1': {'code': 'switch_1'}}}]
+        lock_states = {}
+        self_outer = self
+
+        class FakeOutlet:
+            def __init__(self, dev_id, ip, key):
+                pass
+            def set_version(self, v):
+                pass
+            def status(self):
+                lock_states['status'] = self_outer._can_acquire_from_other_thread(ns['_devices_lock'])
+                return {'dps': {'1': True}}
+            def set_value(self, k, v, nowait=True):
+                lock_states['set_value'] = self_outer._can_acquire_from_other_thread(ns['_devices_lock'])
+                return {'ok': True}
+            def close(self):
+                pass
+
+        with patch.object(tinytuya, 'OutletDevice', FakeOutlet):
+            status_body = json.loads(self._run_get(ns, '/status/dev1'))
+            set_body = json.loads(self._run_get(ns, '/set/dev1/switch_1/true'))
+
+        self.assertTrue(lock_states.get('status'), '_devices_lock must not be held during d.status()')
+        self.assertTrue(lock_states.get('set_value'), '_devices_lock must not be held during d.set_value()')
+        self.assertEqual(status_body['dps'], {'1': True})
+        self.assertEqual(status_body['dps_mapping'], {'1': {'code': 'switch_1'}})
+        self.assertEqual(set_body, {'ok': True})
+
+    def test_handler_device_lookup_by_name_and_numdevices(self):
+        import json
+        ns = self._make_ns()
+        ns['deviceslist']['dev1'] = {'id': 'dev1', 'name': 'Desk Lamp', 'ip': '192.0.2.10', 'key': '0123456789abcdef', 'version': '3.3'}
+        ns['tuyadevices'] = [{'id': 'dev1', 'name': 'Desk Lamp', 'key': '0123456789abcdef'}, {'id': 'dev2', 'name': 'Offline', 'key': 'k2'}]
+
+        dev_resp = json.loads(self._run_get(ns, '/device/Desk%20Lamp'))
+        num_resp = json.loads(self._run_get(ns, '/numdevices'))
+
+        self.assertEqual(dev_resp['id'], 'dev1')
+        self.assertEqual(num_resp['found'], 1)
+        self.assertEqual(num_resp['registered'], 2)
+
+
 class TestServerListenHostAndAuth(unittest.TestCase):
     """server/server.py LISTEN_HOST binding and optional API_KEY authentication."""
 
@@ -2780,7 +3010,7 @@ class TestServerListenHostAndAuth(unittest.TestCase):
         return ns['LISTEN_HOST'], ns['API_KEY']
 
     def _load_handler_and_api(self, listen_host='', api_key='', web_root=''):
-        import ast, hmac, json, os, logging
+        import ast, hmac, json, os, logging, threading
         from http.server import BaseHTTPRequestHandler
         nodes = [
             n for n in self.tree.body
@@ -2808,6 +3038,8 @@ class TestServerListenHostAndAuth(unittest.TestCase):
             'cloudcreds': False,
             'cloudsync': False,
             'cloudsyncdone': False,
+            'cloudsyncerror': None,
+            '_devices_lock': threading.RLock(),
             'tuyadevices': [],
             'newdevices': [],
         }
