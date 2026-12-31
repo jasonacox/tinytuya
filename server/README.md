@@ -88,6 +88,23 @@ curl -i http://localhost:8888/turnoff/{deviceID}
 curl -i http://localhost:8888/set/{deviceID}/{key}/{value}
 ```
 
+### Limit Access
+
+By default, anyone on your network can use the server, including the local keys in `/devices`. Set one or both of these environment variables to limit that:
+
+| Variable | What it does |
+|---|---|
+| `LISTEN_HOST` | The address to listen on. `127.0.0.1` allows this computer only. The default is every address. Don't set it to `127.0.0.1` in a container that uses `-p`, because the port could not be reached. |
+| `TINYTUYA_API_KEY` | A password you choose. API calls must then send it. The web page asks for it once and remembers it in that browser. This is not your Tuya Cloud API key. |
+
+```bash
+LISTEN_HOST=127.0.0.1 TINYTUYA_API_KEY='choose-a-long-password' python3 server.py
+
+curl -H 'X-API-Key: choose-a-long-password' http://localhost:8888/devices
+```
+
+The key is sent without encryption, so don't open the server to the internet. If you use the MQTT gateway, start it with the same `TINYTUYA_API_KEY`.
+
 ### Troubleshooting Help
 
 Check the logs. If you see python errors, make sure you entered your credentials correctly in the `server.py` file.  If you didn't, edit that file and restart docker:
@@ -112,6 +129,12 @@ The UI at http://localhost:8888 allows you to view and control the devices.
 ![image](https://user-images.githubusercontent.com/836718/227736057-e5392c13-554f-457e-9082-43c4d41a98ed.png)
 
 ## Release Notes
+
+### p19 - Safer Cloud Sync and Access Control
+
+* A failed cloud sync no longer replaces `devices.json` and its local keys with the error. The control panel, the console, and `cloudsyncerror` in `/numdevices` and `/stats` now show why it failed. Found and first fixed by @caioffs in [#782](https://github.com/jasonacox/tinytuya/pull/782).
+* Requests that arrive while devices are being discovered no longer fail with `RuntimeError`. Via [#825](https://github.com/jasonacox/tinytuya/pull/825) by @mkranjcic.
+* New `TINYTUYA_API_KEY` and `LISTEN_HOST` settings, see [Limit Access](#limit-access). Via [#827](https://github.com/jasonacox/tinytuya/pull/827) by @mkranjcic.
 
 ### p18 - Static Files Stay Inside the Web Folder
 

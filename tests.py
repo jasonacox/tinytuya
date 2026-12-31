@@ -20,11 +20,14 @@ import weakref
 import base64
 
 import tinytuya
+from tinytuya.Contrib.ClimateDevice import ClimateDevice
+from tinytuya.Contrib.TowelRailHeaterDevice import TowelRailHeaterDevice
 from tinytuya.Contrib.ThermostatDevice import ThermostatDevice
 from tinytuya.Contrib.SoriaInverterDevice import SoriaInverterDevice
 from tinytuya.Contrib.RFRemoteControlDevice import RFRemoteControlDevice
 from tinytuya.Contrib.IRRemoteControlDevice import IRRemoteControlDevice
 from tinytuya.Contrib.AtorchTemperatureControllerDevice import AtorchTemperatureControllerDevice
+from tinytuya.Contrib.PresenceDetectorDevice import PresenceDetectorDevice
 from tinytuya.Contrib.WiFiDualMeterDevice import WiFiDualMeterDevice
 from tinytuya.core import message_helper as mh
 from tinytuya.core.exceptions import DecodeError
@@ -419,6 +422,21 @@ class TestXenonDevice(unittest.TestCase):
         d.status = MagicMock(return_value={'dps': {'20': True, '21': 'colour'}})
         self.assertEqual(d.white_percentage(), (None, None))
 
+    def test_colour_returns_none_when_colour_dp_is_none(self):
+        d = build_mock_bulb('B')
+        d.status = MagicMock(return_value={'dps': {'20': True, '21': 'white'}})
+        self.assertIsNone(d.colour_hsv())
+        self.assertIsNone(d.colour_rgb())
+        self.assertIsNone(d.colour_hsv(state={'colour': None}))
+
+    def test_set_brightness_when_colour_dp_is_none(self):
+        d = build_mock_bulb('B')
+        d.status = MagicMock(return_value={'dps': {'20': True, '21': 'colour'}})
+        d.set_hsv = MagicMock()
+        result = d.set_brightness(500)
+        self.assertEqual(result['Err'], str(tinytuya.ERR_STATE))
+        d.set_hsv.assert_not_called()
+
 
 class TestDecodePayloadNonDict(unittest.TestCase):
     def _make_v34_device(self):
@@ -537,6 +555,26 @@ class TestRFRemoteControlDevice(unittest.TestCase):
 
         self.assertIn('key1', payload)
         self.assertIn('ver', payload['key1'], "key1 missing 'ver'")
+
+    def test_rf_send_command_default_data_does_not_leak_between_calls(self):
+        d = build_mock_rf()
+
+        d.send_command('rf_study')
+        d.send_command('send_cmd')
+
+        payload = json.loads(d.set_value.call_args[0][1])
+        self.assertNotIn('rf_type', payload)
+        self.assertNotIn('freq', payload)
+        self.assertNotIn('ver', payload)
+        self.assertEqual(payload, {'control': 'send_cmd'})
+
+    def test_rf_send_command_does_not_mutate_caller_dict(self):
+        d = build_mock_rf()
+        caller_dict = {'freq': '433'}
+
+        d.send_command('rf_study', caller_dict)
+
+        self.assertEqual(caller_dict, {'freq': '433'})
 
     def test_ir_rf_sends_same_bytes_with_preserve_spaces(self):
         # IR/RF sends put a nested JSON string in a DP value; it must be compact on
@@ -807,6 +845,32 @@ class TestIRHeadKey(unittest.TestCase):
                     self.assertAlmostEqual(expected, actual, delta=14)
 
 
+class TestIRLongGaps(unittest.TestCase):
+    """Base64 and hex codes store each time in 16 bits, so the longest one is 65535 us."""
+
+    # two frames of an air conditioner code (#829) shortened to 2 bits each; 0FA2 is
+    # the gap after the last frame, about 105 ms
+    PRONTO = '0000 006D 0008 0000 00B2 00A8 0015 003F 0015 0015 0015 00C7 00B2 00A8 0015 003F 0015 0015 0015 0FA2'
+
+    def test_long_gap_is_cut_to_the_longest_time(self):
+        pulses = IRRemoteControlDevice.pronto_to_pulses(self.PRONTO)
+        self.assertGreater(pulses[-1], 0xFFFF)
+        expected = pulses[:-1] + [0xFFFF]
+        original = list(pulses)
+        code = IRRemoteControlDevice.pulses_to_base64(pulses)
+        self.assertEqual(IRRemoteControlDevice.base64_to_pulses(code), expected)
+        code = IRRemoteControlDevice.pulses_to_hex(pulses)
+        self.assertEqual(IRRemoteControlDevice.hex_to_pulses(code), expected)
+        self.assertEqual(pulses, original)  # the caller's list is left alone
+
+    def test_times_that_fit_are_unchanged(self):
+        pulses = [9000, 4500, 0, 255, 256, 0xFFFF]
+        code = IRRemoteControlDevice.pulses_to_base64(pulses)
+        self.assertEqual(IRRemoteControlDevice.base64_to_pulses(code), pulses)
+        code = IRRemoteControlDevice.pulses_to_hex(pulses)
+        self.assertEqual(IRRemoteControlDevice.hex_to_pulses(code), pulses)
+
+
 class TestGatewayWrongCidQueue(unittest.TestCase):
     """Updates queued for a different child are stored as (child, result) tuples;
     receive() must hand back only the result dict."""
@@ -933,6 +997,77 @@ class TestCloudMappingUnits(unittest.TestCase):
                          ['cm', 'sec', 'pcs', '°C', '°F', '°C', '°C', '°F', 's'])
 
 
+class TestPresenceDetectorDevice(unittest.TestCase):
+    def _make_device(self):
+        return PresenceDetectorDevice('DEVICE_ID_HERE', 'IP_ADDRESS_HERE', LOCAL_KEY, version=3.3)
+
+    def test_status_returns_unusable_initial_response_without_sleep(self):
+        d = self._make_device()
+        for bad in (None, 'invalid', {'Error': 'Timeout', 'Err': '901'}, {}, {'dps': None}):
+            with self.subTest(bad=bad):
+                with patch('tinytuya.Contrib.PresenceDetectorDevice.Device.status', return_value=bad) as mock_status, \
+                        patch('tinytuya.Contrib.PresenceDetectorDevice.time.sleep') as mock_sleep:
+                    self.assertEqual(d.status(), bad)
+                mock_status.assert_called_once_with()
+                mock_sleep.assert_not_called()
+
+    def test_status_returns_unusable_retry_response_without_sleep(self):
+        d = self._make_device()
+        partial = {'dps': {'2': 5}}
+        for bad in (None, 'invalid', {'Error': 'Timeout', 'Err': '901'}, {}, {'dps': None}):
+            with self.subTest(bad=bad):
+                with patch('tinytuya.Contrib.PresenceDetectorDevice.Device.status', side_effect=[partial, bad]) as mock_status, \
+                        patch('tinytuya.Contrib.PresenceDetectorDevice.time.sleep') as mock_sleep:
+                    self.assertEqual(d.status(), bad)
+                self.assertEqual(mock_status.call_count, 2)
+                mock_sleep.assert_not_called()
+
+    def test_status_skips_sleep_when_presence_found_on_retry(self):
+        d = self._make_device()
+        partial = {'dps': {'2': 5}}
+        complete = {'dps': {'1': 'presence', '2': 5}}
+        with patch('tinytuya.Contrib.PresenceDetectorDevice.Device.status', side_effect=[partial, complete]) as mock_status, \
+                patch('tinytuya.Contrib.PresenceDetectorDevice.time.sleep') as mock_sleep:
+            self.assertEqual(d.status(), complete)
+        self.assertEqual(mock_status.call_count, 2)
+        mock_sleep.assert_not_called()
+
+    def test_status_skips_final_sleep_when_retries_exhausted(self):
+        d = self._make_device()
+        partial = {'dps': {'2': 5}}
+        with patch('tinytuya.Contrib.PresenceDetectorDevice.Device.status', return_value=partial) as mock_status, \
+                patch('tinytuya.Contrib.PresenceDetectorDevice.time.sleep') as mock_sleep:
+            self.assertEqual(d.status(), partial)
+        self.assertEqual(mock_status.call_count, 6)
+        self.assertEqual(mock_sleep.call_count, 4)
+        mock_sleep.assert_called_with(5)
+
+    def test_getters_and_status_json_handle_partial_and_invalid_status(self):
+        d = self._make_device()
+        getters = (
+            d.get_presence_state,
+            d.get_sensitivity,
+            d.get_near_detection,
+            d.get_far_detection,
+            d.get_checking_result,
+            d.get_target_distance,
+        )
+        for bad in (None, {'Error': 'Timeout', 'Err': '901'}, {}):
+            with self.subTest(bad=bad):
+                d.status = MagicMock(return_value=bad)
+                self.assertEqual(d.status_json(), bad)
+                for getter in getters:
+                    self.assertEqual(getter(), bad)
+
+        d.status = MagicMock(return_value={'dps': {'1': 'presence'}})
+        parsed = json.loads(d.status_json())
+        self.assertEqual(parsed['Presence'], 'presence')
+        self.assertIsNone(parsed['Sensitivity'])
+        self.assertEqual(d.get_presence_state(), 'presence')
+        for getter in getters[1:]:
+            self.assertIsNone(getter())
+
+
 class TestWiFiDualMeterStatusData(unittest.TestCase):
     def test_getters_read_the_given_status_data(self):
         d = WiFiDualMeterDevice('DEVICE_ID_HERE', 'IP_ADDRESS_HERE', LOCAL_KEY, version=3.3)
@@ -953,6 +1088,32 @@ class TestWiFiDualMeterStatusData(unittest.TestCase):
         d.status.assert_called_once_with()
         printed = {next(iter(c.args[0])) for c in out.call_args_list}
         self.assertEqual(printed, {v['name'] + '_raw' for v in d.dps_data.values()})
+
+    def test_print_all_skips_values_the_meter_does_not_report(self):
+        d = WiFiDualMeterDevice('DEVICE_ID_HERE', 'IP_ADDRESS_HERE', LOCAL_KEY, version=3.3)
+        with patch('builtins.print') as out:
+            d.print_all({'dps': {'101': 1234}})
+        out.assert_called_once_with({'power_a_raw': 123.4, 'power_a_fmt': '123.4 W'})
+
+    def test_get_value_frequency_calibration(self):
+        d = WiFiDualMeterDevice('DEVICE_ID_HERE', 'IP_ADDRESS_HERE', LOCAL_KEY, version=3.3)
+        d.status = MagicMock()
+        status_data = {'dps': {'122': 1025}}
+        expected = {'frequency_calibration_raw': 1.025, 'frequency_calibration_fmt': '1.025 '}
+        self.assertEqual(d.get_value('122', status_data=status_data), expected)
+        self.assertEqual(d.get_frequency_calibration(status_data=status_data), expected)
+        d.status.assert_not_called()
+
+    def test_all_dps_constants_present_in_dps_data(self):
+        d = WiFiDualMeterDevice('DEVICE_ID_HERE', 'IP_ADDRESS_HERE', LOCAL_KEY, version=3.3)
+        dps_constants = [getattr(WiFiDualMeterDevice, name)
+                         for name in dir(WiFiDualMeterDevice) if name.startswith('DPS_')]
+        self.assertTrue(dps_constants)
+        status_data = {'dps': {dp: 1000 for dp in dps_constants}}
+        for dp in dps_constants:
+            self.assertIn(dp, d.dps_data)
+            res = d.get_value(dp, status_data=status_data)
+            self.assertIn(d.dps_data[dp]['name'] + '_raw', res)
 
 
 class TestAtorchTemperatureControllerStatusData(unittest.TestCase):
@@ -1065,6 +1226,56 @@ class TestAtorchTemperatureControllerStatusData(unittest.TestCase):
         d = self._device({'dps': {'102': 235}})
         self.assertEqual(d.get_temp(), {'cur_temp_raw': 23.5, 'cur_temp_fmt': '23.5'})
         d.status.assert_called_once_with()
+
+
+class TestClimateAndTowelRailSetTargetTemperature(unittest.TestCase):
+    """Non-numeric, None/container, bool, and non-finite inputs return an error and are not sent."""
+
+    INVALID_TEMPS = (
+        None,
+        {},
+        [],
+        True,
+        False,
+        'nan',
+        'inf',
+        '-inf',
+        float('nan'),
+        float('inf'),
+        float('-inf'),
+        10 ** 400,
+        'not-a-number',
+    )
+
+    def test_climate_set_target_temperature_rejects_invalid_and_accepts_valid(self):
+        d = ClimateDevice('0123456789abcdef', '127.0.0.1', LOCAL_KEY, version=3.3)
+        d.set_value = MagicMock()
+        for bad in self.INVALID_TEMPS:
+            with self.subTest(bad=bad):
+                d.set_value.reset_mock()
+                self.assertEqual(d.set_target_temperature(bad)['Err'], str(tinytuya.ERR_RANGE))
+                d.set_value.assert_not_called()
+
+        for good in (22, '22.5'):
+            with self.subTest(good=good):
+                d.set_value.reset_mock()
+                self.assertIs(d.set_target_temperature(good), d.set_value.return_value)
+                d.set_value.assert_called_once_with(d.DPS_SET_TEMP, good)
+
+    def test_towel_rail_set_target_temperature_rejects_invalid_and_accepts_valid(self):
+        d = TowelRailHeaterDevice('0123456789abcdef', '127.0.0.1', LOCAL_KEY, version=3.4)
+        d.set_value = MagicMock()
+        for bad in self.INVALID_TEMPS:
+            with self.subTest(bad=bad):
+                d.set_value.reset_mock()
+                self.assertEqual(d.set_target_temperature(bad)['Err'], str(tinytuya.ERR_RANGE))
+                d.set_value.assert_not_called()
+
+        for good, expected in ((22, 220), ('22.5', 225)):
+            with self.subTest(good=good):
+                d.set_value.reset_mock()
+                self.assertIs(d.set_target_temperature(good), d.set_value.return_value)
+                d.set_value.assert_called_once_with(d.DPS_SET_TEMP, expected)
 
 
 class TestDeviceLogContext(unittest.TestCase):
@@ -1482,7 +1693,9 @@ class TestSessionCrypto(unittest.TestCase):
 
 
 import socket as _socket_mod
-from tinytuya.core.Monitor import Monitor, _accepts_nowait
+import sys as _sys_mod
+from tinytuya.core.Monitor import Monitor, _accepts_nowait, _DeviceState
+_monitor_mod = _sys_mod.modules['tinytuya.core.Monitor']
 
 
 class _FakeDevice:
@@ -2039,6 +2252,29 @@ class TestMonitorReliability(unittest.TestCase):
         self.assertNotIn('devR5', mon._devices_in_reconnect)
         new_dev.socket.close()
 
+    def test_decode_and_dispatch_drops_55aa_bad_crc_and_bad_hmac(self):
+        for ver in (3.3, 3.4):
+            with self.subTest(version=ver):
+                received = []
+                mon = self._make(on_status=lambda dev, data: received.append((dev.id, data)))
+                dev = tinytuya.Device('dev55aa', '192.0.2.10', LOCAL_KEY, version=ver, persist=True)
+                fake = FakeTuyaDevice(ver, dev_id='dev55aa', dps={'1': True})
+                payload = fake._seal(fake._status({'1': True}), True)
+                good_frame = fake._frame(CMD.DP_QUERY, payload, 1)
+                bad_frame = bytearray(good_frame)
+                bad_frame[-5] ^= 0xFF
+                bad_frame = bytes(bad_frame)
+
+                state = _DeviceState(dev)
+                with self.assertLogs(_monitor_mod.log, logging.DEBUG) as logs:
+                    mon._decode_and_dispatch(state, bad_frame, mh.parse_header(bad_frame))
+                self.assertEqual(received, [])
+                self.assertTrue(any('check failed' in m for m in logs.output))
+
+                mon._decode_and_dispatch(state, good_frame, mh.parse_header(good_frame))
+                self.assertEqual(len(received), 1)
+                self.assertEqual(received[0][1]['dps'], {'1': True})
+
 
 class _FakeScanClock:
     """Stands in for the scanner's `time` module so scans run instantly.
@@ -2208,6 +2444,49 @@ class TestConfiguredDeviceScanner(unittest.TestCase):
                     patch.object(wizard, 'wizard') as run:
                 runpy.run_module('tinytuya', run_name='__main__')
                 self.assertIs(run.call_args[1]['discover'], not bool(flag))
+
+    def test_wizard_handles_non_string_cloud_errors(self):
+        import io
+        import os
+        import tempfile
+        from contextlib import redirect_stdout
+        from tinytuya import wizard
+
+        creds = {
+            'apiKey': 'abcdefghijklmnop1234',
+            'apiSecret': '0123456789abcdef0123456789abcdef',
+            'apiRegion': 'us',
+            'apiDeviceID': '0123456789abcdef',
+        }
+        cases = (
+            ('cloud_error_payload_none', {'Error': 'Auth failed', 'Err': '913', 'Payload': None}, [], 'Check API Key and Secret', 'Auth failed', False),
+            ('cloud_error_payload_dict', {'Error': 'Err', 'Err': '913', 'Payload': {'code': 1010, 'msg': 'permission deny'}}, [], 'Check API Key and Secret', 'permission deny', True),
+            ('cloud_error_non_dict', 500, [], 'Check API Key and Secret', '500', False),
+            ('devices_payload_none', None, {'Error': 'Fetch failed', 'Err': '913', 'Payload': None}, 'Check DeviceID and Region', 'Fetch failed', False),
+            ('devices_payload_dict', None, {'Error': 'Err', 'Err': '913', 'Payload': {'code': 1010, 'msg': 'permission deny'}}, 'Check DeviceID and Region', 'permission deny', True),
+            ('devices_none', None, None, 'Check DeviceID and Region', 'Unknown Error', False),
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with patch.object(wizard, 'DEVICEFILE', os.path.join(tmpdir, 'devices.json')), \
+                    patch.object(wizard, 'CONFIGFILE', os.path.join(tmpdir, 'tinytuya.json')), \
+                    patch.object(wizard, 'SNAPSHOTFILE', os.path.join(tmpdir, 'snapshot.json')):
+                for name, cloud_err, devices_ret, expected_tail, expected_msg, expect_hint in cases:
+                    with self.subTest(case=name):
+                        mock_cloud = MagicMock()
+                        mock_cloud.error = cloud_err
+                        mock_cloud.getdevices.return_value = devices_ret
+                        out = io.StringIO()
+                        with patch.object(tinytuya, 'Cloud', return_value=mock_cloud), \
+                                redirect_stdout(out):
+                            wizard.wizard(color=False, assume_yes=True, credentials=creds)
+                        text = out.getvalue()
+                        self.assertIn('Error from Tuya server:', text)
+                        self.assertIn(expected_msg, text)
+                        self.assertIn(expected_tail, text)
+                        if expect_hint:
+                            self.assertIn('Hint:', text)
+                        else:
+                            self.assertNotIn('Hint:', text)
 
     def test_off_by_default_and_requires_poll(self):
         for kwargs in ({'poll_configured': False}, {'poll': False}):
@@ -2417,8 +2696,7 @@ class TestServerStaticFiles(unittest.TestCase):
         # compile just get_static(): importing server.py loads devices.json and installs signal handlers
         import ast, os
         path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'server', 'server.py')
-        with open(path, encoding='utf-8') as f:
-            tree = ast.parse(f.read())
+        tree = ast.parse(open(path, encoding='utf-8').read())
         func = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'get_static')
         cls.code = compile(ast.Module(body=[func], type_ignores=[]), path, 'exec')
         cls.get_static = staticmethod(cls.load(os))
@@ -2533,6 +2811,8 @@ class TestServerDevicesLock(unittest.TestCase):
             'forcescandone': True,
             'cloudsync': False,
             'cloudsyncdone': True,
+            'cloudsyncerror': None,
+            'API_KEY': '',
             'cloudcreds': True,
             'running': True,
             'serverstats': {'gets': 0, 'errors': 0, 'timeout': 0, 'api': {}},
@@ -2656,6 +2936,11 @@ class TestServerDevicesLock(unittest.TestCase):
         self.assertEqual(ns['tuyadevices'], devices)
         with open(devfile) as f:
             self.assertEqual(json.load(f), devices)
+        self.assertEqual(ns['cloudsyncerror'], 'Error Response from Tuya Cloud: permission deny')
+        cloud.return_value.getdevices.return_value = devices
+        with patch.object(tinytuya, 'Cloud', cloud):
+            ns['tuyaCloudRefresh']()
+        self.assertIsNone(ns['cloudsyncerror'])
 
     def test_lock_not_held_across_device_status_and_set_value_io(self):
         import json
@@ -2701,6 +2986,161 @@ class TestServerDevicesLock(unittest.TestCase):
         self.assertEqual(dev_resp['id'], 'dev1')
         self.assertEqual(num_resp['found'], 1)
         self.assertEqual(num_resp['registered'], 2)
+
+
+class TestServerListenHostAndAuth(unittest.TestCase):
+    """server/server.py LISTEN_HOST binding and optional API_KEY authentication."""
+
+    @classmethod
+    def setUpClass(cls):
+        import ast, os
+        cls.server_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'server', 'server.py')
+        cls.tree = ast.parse(open(cls.server_path, encoding='utf-8').read())
+
+    def _load_env_vars(self, env_dict):
+        import ast
+        assigns = [
+            n for n in self.tree.body
+            if isinstance(n, ast.Assign)
+            and any(isinstance(t, ast.Name) and t.id in ('LISTEN_HOST', 'API_KEY') for t in n.targets)
+        ]
+        code = compile(ast.Module(body=assigns, type_ignores=[]), self.server_path, 'exec')
+        ns = {'os': type('FakeOS', (), {'getenv': staticmethod(lambda k, d=None: env_dict.get(k, d))})}
+        exec(code, ns)
+        return ns['LISTEN_HOST'], ns['API_KEY']
+
+    def _load_handler_and_api(self, listen_host='', api_key='', web_root=''):
+        import ast, hmac, json, os, logging, threading
+        from http.server import BaseHTTPRequestHandler
+        nodes = [
+            n for n in self.tree.body
+            if (isinstance(n, ast.FunctionDef) and n.name in ('get_static', 'api'))
+            or (isinstance(n, ast.ClassDef) and n.name == 'handler')
+        ]
+        code = compile(ast.Module(body=nodes, type_ignores=[]), self.server_path, 'exec')
+        ns = {
+            'os': os,
+            'json': json,
+            'hmac': hmac,
+            'BaseHTTPRequestHandler': BaseHTTPRequestHandler,
+            'LISTEN_HOST': listen_host,
+            'API_KEY': api_key,
+            'web_root': web_root,
+            'deviceslist': {'dev1': {'name': 'Plug'}},
+            'serverstats': {'errors': 0, 'gets': 0},
+            'running': False,
+            'log': logging.getLogger('test.server'),
+            'retrytimer': 0,
+            'retrydevices': {},
+            'cloudconfig': {},
+            'forcescan': False,
+            'forcescandone': False,
+            'cloudcreds': False,
+            'cloudsync': False,
+            'cloudsyncdone': False,
+            'cloudsyncerror': None,
+            '_devices_lock': threading.RLock(),
+            'tuyadevices': [],
+            'newdevices': [],
+        }
+        exec(code, ns)
+        return ns
+
+    def _invoke(self, ns, method, path, headers=None):
+        import io
+        from email.message import Message
+        h_cls = ns['handler']
+        h = h_cls.__new__(h_cls)
+        h.path = path
+        msg = Message()
+        for k, v in (headers or {}).items():
+            msg[k] = v
+        h.headers = msg
+        h.wfile = io.BytesIO()
+        status = []
+        resp_headers = {}
+        h.send_response = lambda code: status.append(code)
+        h.send_header = lambda k, v: resp_headers.__setitem__(k, v)
+        h.end_headers = lambda: None
+        getattr(h, method)()
+        return status[0], resp_headers, h.wfile.getvalue()
+
+    def test_env_defaults_and_overrides(self):
+        self.assertEqual(self._load_env_vars({}), ('', ''))
+        self.assertEqual(self._load_env_vars({'LISTEN_HOST': '127.0.0.1', 'TINYTUYA_API_KEY': 'k1'}), ('127.0.0.1', 'k1'))
+
+    def test_api_passes_listen_host_to_threading_http_server(self):
+        import io
+        from contextlib import redirect_stdout
+        bound = []
+
+        class FakeServer:
+            def __init__(self, addr, req_handler):
+                bound.append((addr, req_handler))
+            def __enter__(self):
+                return self
+            def __exit__(self, exc_type, exc_val, exc_tb):
+                return False
+
+        ns = self._load_handler_and_api(listen_host='127.0.0.1')
+        ns['ThreadingHTTPServer'] = FakeServer
+        with redirect_stdout(io.StringIO()):
+            ns['api'](8888)
+        self.assertEqual(bound, [(('127.0.0.1', 8888), ns['handler'])])
+
+    def test_api_explains_an_address_it_cannot_listen_on(self):
+        import io
+        from contextlib import redirect_stdout
+        ns = self._load_handler_and_api(listen_host='192.0.2.1')
+        ns['ThreadingHTTPServer'] = MagicMock(side_effect=OSError(99, 'Cannot assign requested address'))
+        out = io.StringIO()
+        with redirect_stdout(out):
+            ns['api'](8888)
+        self.assertIn('Unable to listen on 192.0.2.1:8888', out.getvalue())
+        self.assertIn('LISTEN_HOST', out.getvalue())
+
+    def test_auth_disabled_when_api_key_empty(self):
+        import json
+        ns = self._load_handler_and_api(api_key='')
+        code, _, body = self._invoke(ns, 'do_GET', '/devices')
+        self.assertEqual(code, 200)
+        self.assertEqual(json.loads(body.decode('utf-8')), {'dev1': {'name': 'Plug'}})
+        code, _, _ = self._invoke(ns, 'do_POST', '/')
+        self.assertEqual(code, 200)
+
+    def test_auth_enforced_when_api_key_set(self):
+        import json, os, tempfile
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with open(os.path.join(tmpdir, 'index.html'), 'wb') as f:
+                f.write(b'<html>ui</html>')
+            ns = self._load_handler_and_api(api_key='secret-key', web_root=tmpdir)
+
+            # Unauthenticated API GET and POST return 401 and do not touch stats
+            for method, path in (('do_GET', '/devices'), ('do_POST', '/')):
+                code, _, body = self._invoke(ns, method, path)
+                self.assertEqual(code, 401)
+                self.assertIn('API key required', json.loads(body.decode('utf-8'))['Error'])
+            self.assertEqual(ns['serverstats']['gets'], 0)
+
+            # Wrong credentials return 401
+            for hdrs in ({'Authorization': 'Bearer wrong'}, {'X-API-Key': 'wrong'}):
+                code, _, body = self._invoke(ns, 'do_GET', '/devices', hdrs)
+                self.assertEqual(code, 401)
+                self.assertIn('API key required', json.loads(body.decode('utf-8'))['Error'])
+
+            # Valid Bearer or X-API-Key succeeds on GET and POST
+            for hdrs in ({'Authorization': 'Bearer secret-key'}, {'X-API-Key': 'secret-key'}):
+                code, _, body = self._invoke(ns, 'do_GET', '/devices', hdrs)
+                self.assertEqual(code, 200)
+                self.assertEqual(json.loads(body.decode('utf-8')), {'dev1': {'name': 'Plug'}})
+                code, _, _ = self._invoke(ns, 'do_POST', '/', hdrs)
+                self.assertEqual(code, 200)
+
+            # Static web UI root remains accessible without auth
+            code, hdrs, body = self._invoke(ns, 'do_GET', '/')
+            self.assertEqual(code, 200)
+            self.assertEqual(hdrs.get('Content-type'), 'text/html')
+            self.assertEqual(body, b'<html>ui</html>')
 
 
 class TestScannerRobustness(unittest.TestCase):
@@ -4707,6 +5147,76 @@ class TestDecodeErrorClosesSocket(_WireTestCase):
         self.assertEqual(fake.connections, 1)
         self.assertEqual(len(fake.requests), 1)
 
+    def test_corrupt_55aa_crc_rejected_v33(self):
+        fake = FakeTuyaDevice(3.3, dps={'1': True})
+        self._attach_eof(fake)
+        d = tinytuya.Device('DEVICE_ID_HERE', '192.0.2.10', LOCAL_KEY, version=3.3,
+                            connection_retry_limit=1, send_retry_limit=0)
+        self.addCleanup(d.close)
+        d.set_retry(False)
+
+        real_rb = fake.receive_bytes
+
+        def corrupt_crc(data):
+            good = real_rb(data)
+            bad = bytearray(good)
+            bad[-5] ^= 0xFF
+            return bytes(bad)
+        fake.receive_bytes = corrupt_crc
+
+        with self.assertLogs(_xenon_mod.log, logging.DEBUG) as logs:
+            res = d.status()
+        self.assertEqual(res['Err'], str(ERR_PAYLOAD))
+        self.assertEqual(sum(1 for r in logs.records if r.exc_info and 'CRC/HMAC check failed' in str(r.exc_info[1])), 1)
+
+    def test_corrupt_55aa_hmac_rejected_v34(self):
+        fake = FakeTuyaDevice(3.4, dps={'1': True})
+        self._attach_eof(fake)
+        d = tinytuya.Device('DEVICE_ID_HERE', '192.0.2.10', LOCAL_KEY, version=3.4,
+                            persist=True, connection_retry_limit=1, send_retry_limit=0)
+        self.addCleanup(d.close)
+
+        res1 = d.status()
+        self.assertEqual(res1['dps'], {'1': True})
+
+        real_rb = fake.receive_bytes
+
+        def corrupt_hmac(data):
+            good = real_rb(data)
+            bad = bytearray(good)
+            bad[-5] ^= 0xFF
+            return bytes(bad)
+        fake.receive_bytes = corrupt_hmac
+        d.set_retry(False)
+
+        with self.assertLogs(_xenon_mod.log, logging.DEBUG) as logs:
+            res2 = d.status()
+        self.assertEqual(res2['Err'], str(ERR_PAYLOAD))
+        self.assertEqual(sum(1 for r in logs.records if r.exc_info and 'CRC/HMAC check failed' in str(r.exc_info[1])), 1)
+
+    def test_corrupt_55aa_crc_closes_socket_and_retries(self):
+        fake = FakeTuyaDevice(3.3, dps={'1': True})
+        sockets = self._attach_eof(fake)
+        d = tinytuya.Device('DEVICE_ID_HERE', '192.0.2.10', LOCAL_KEY, version=3.3)
+        self.addCleanup(d.close)
+
+        real_rb = fake.receive_bytes
+
+        def corrupt_first(data):
+            good = real_rb(data)
+            if len(fake.requests) == 1:
+                bad = bytearray(good)
+                bad[-5] ^= 0xFF
+                return bytes(bad)
+            return good
+        fake.receive_bytes = corrupt_first
+
+        with self.assertLogs(_xenon_mod.log, logging.DEBUG):
+            res = d.status()
+        self.assertEqual(res['dps'], {'1': True})
+        self.assertTrue(sockets[0].closed)
+        self.assertEqual(fake.connections, 2)
+
     def test_corrupt_gcm_tag_recovers_following_good_frame(self):
         if not HAS_GCM:
             self.skipTest('crypto backend has no GCM support')
@@ -4995,6 +5505,29 @@ class TestCloud(unittest.TestCase):
         self.assertEqual(call.headers['client_id'], API_KEY)
         self.assertEqual(call.headers['sign'], _tuya_sign('1700000000000', 'GET', '/v1.0/token?grant_type=1'))
         self.assertNotIn('access_token', call.headers)
+
+    def test_getmapping_caches_empty_dict_on_unsupported_device(self):
+        c = self.start(TOKEN_REPLY, {'success': False, 'code': 2009, 'msg': 'not support this device'})
+        self.assertEqual(c.getmapping('p1', 'dev1'), {})
+        self.assertEqual(c.mappings['p1'], {})
+        # Second call for the same product_id must use the cached mapping without re-querying
+        self.assertEqual(c.getmapping('p1', 'dev1'), {})
+        self.assertEqual(len(self.server.calls), 2)
+
+    def test_getmapping_caches_empty_dict_on_code_2009_with_different_msg(self):
+        c = self.start(TOKEN_REPLY, {'success': False, 'code': 2009, 'msg': 'device unsupported'})
+        self.assertEqual(c.getmapping('p2', 'dev2'), {})
+        self.assertEqual(c.mappings['p2'], {})
+
+    def test_getmapping_returns_none_on_a_reply_that_is_not_a_dict(self):
+        c = self.start(TOKEN_REPLY, 'garbled', {'success': True, 'result': {}})
+        self.assertIsNone(c.getmapping('PID', 'DEVID'))
+        self.assertEqual(c.getmapping('PID', 'DEVID'), {})  # not cached, so the next call asks again
+
+    def test_getmapping_returns_none_on_other_cloud_error(self):
+        c = self.start(TOKEN_REPLY, {'success': False, 'code': 1106, 'msg': 'permission deny'})
+        self.assertIsNone(c.getmapping('p3', 'dev3'))
+        self.assertNotIn('p3', c.mappings)
 
     def test_post_signed_with_token_body_and_headers(self):
         c = self.start(TOKEN_REPLY, {'success': True, 'result': True})

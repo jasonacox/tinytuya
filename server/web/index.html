@@ -3,6 +3,7 @@
 <head>
 <title>TinyTuya API Server</title>
     <script src="jquery-3.7.1.min.js"></script>
+    <script src="auth.js"></script>
     <link rel="stylesheet" href="tinytuya.css">
 </head>
 
@@ -22,6 +23,7 @@
         <div class="number"></div>
         <input id='forcescan' type='button' value='Force Scan' onclick='forcescan()'>
         <input id='cloudsync' type='button' value='Cloud Sync' onclick='cloudsync()'>
+        <div id='cloudsyncerror'></div>
     </div>
     <script>
 
@@ -85,6 +87,8 @@
                 $("#forcescan").prop('value', 'Scanning...');
                 $("#forcescan").prop('disabled', true);
             }
+            $("#cloudsyncerror").text(cloudsyncdone && data.cloudsyncerror ?
+                `Cloud Sync failed. Your saved devices were kept. ${data.cloudsyncerror}` : '');
             if(cloudsyncdone) {
                 if(cloudcreds) {
                     $("#cloudsync").prop('value', 'Cloud Sync');

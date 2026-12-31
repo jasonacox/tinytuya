@@ -683,8 +683,7 @@ class Cloud(object):
                 ERR_PARAMS,
                 "Missing DeviceID Parameter"
             )
-        uri = 'devices/%s/specifications' % (deviceid)
-        response_dict = self._tuyaplatform(uri, ver='v1.1')
+        response_dict = self._get_specifications(deviceid)
 
         if not response_dict or not response_dict.get('success'):
             msg = response_dict.get('msg', 'Unknown Error') if response_dict else 'no response'
@@ -696,6 +695,9 @@ class Cloud(object):
                 "Error from Tuya Cloud: %r" % msg
             )
         return response_dict
+
+    def _get_specifications(self, deviceid):
+        return self._tuyaplatform('devices/%s/specifications' % deviceid, ver='v1.1')
 
     def sendcommand(self, deviceid=None, commands=None, uri='iot-03/devices/'):
         """
@@ -926,12 +928,13 @@ class Cloud(object):
             # already have this product id, so just return it
             return self.mappings[productid]
 
-        if deviceid:
+        if deviceid and self.token:
             # we do not have this product id yet, so download it via this device id
-            result = self.getdps(deviceid)
+            # (not with getdps(), which drops the error code checked below)
+            result = self._get_specifications(deviceid)
 
-            if result:
-                if 'result' in result:
+            if isinstance(result, dict):
+                if result.get('success') and 'result' in result:
                     result = result['result']
                     dps = {}
                     # merge result['status'] and result['functions'] into a single result
@@ -941,7 +944,7 @@ class Cloud(object):
                         self._build_mapping( result['functions'], dps )
                     self.mappings[productid] = dps
                     log.debug( 'Downloaded mapping for device %r: %r', deviceid, dps)
-                elif ('code' in result and result['code'] == 2009) or ('msg' in result and result['msg'] == 'not support this device'):
+                elif result.get('code') == 2009 or result.get('msg') == 'not support this device':
                     # this device does not have any DPs!
                     self.mappings[productid] = {}
 

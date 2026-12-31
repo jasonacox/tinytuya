@@ -81,7 +81,7 @@ a:hover, a:active {
     position: fixed;
     bottom: 0;
     left: 0;
-    height: 40px;
+    min-height: 40px;
     width: 100%;
     /* make it look like a button */
     background-color: #4CAF50;

@@ -19,7 +19,7 @@
                control_type=1 for older devices using DPS 201/202
                control_type=2 for newer devices using DPS 1-13
 
-        rf.send_command( mode, data={} )
+        rf.send_command( mode, data=None )
             -> sends a command to the device
                IRRemoteControlDevice.send_command() is used when mode is not 'rf_study', 'rfstudy_exit', 'rfstudy_send',
                    'rf_shortstudy', 'rfshortstudy_exit', or 'send_cmd'
@@ -67,7 +67,8 @@ from .IRRemoteControlDevice import IRRemoteControlDevice
 
 # extends IRRemoteControlDevice
 class RFRemoteControlDevice(IRRemoteControlDevice):
-    def send_command( self, mode, data={} ):
+    def send_command( self, mode, data=None ):
+        data = {} if data is None else dict(data)
         if( mode in ('rf_study', 'rfstudy_exit', 'rfstudy_send', 'rf_shortstudy', 'rfshortstudy_exit') ):
             if 'rf_type' not in data or not data['rf_type']:
                 data['rf_type'] = 'sub_2g'

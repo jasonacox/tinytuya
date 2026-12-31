@@ -39,6 +39,7 @@ import threading
 import time
 import logging
 import json
+import hmac
 import socket
 try:
     import requests
@@ -72,7 +73,7 @@ except:
 import tinytuya
 from tinytuya import scanner
 
-BUILD = "p18"
+BUILD = "p19"
 
 # Defaults from Environment
 APIPORT = int(os.getenv("APIPORT", "8888"))
@@ -92,6 +93,8 @@ SAVEDEVICEFILE = os.getenv("SAVEDEVICEFILE", "True").lower() == "true"
 DEBUGMODE = os.getenv("DEBUGMODE", "no").lower() == "yes"
 HOST = os.getenv("HOST", None)
 BROADCAST = os.getenv("BROADCAST", None)
+LISTEN_HOST = os.getenv("LISTEN_HOST", "")
+API_KEY = os.getenv("TINYTUYA_API_KEY", "")
 NETWORK = None
 
 # If HOST specified, set up broadcast address and calculate network
@@ -153,6 +156,7 @@ forcescan = False
 forcescandone = True
 cloudsync = False
 cloudsyncdone = True
+cloudsyncerror = None  # why the last cloud sync failed
 cloudcreds = True
 
 # Terminal formatting
@@ -293,7 +297,7 @@ if cloudconfig['apiKey'] == '' or cloudconfig['apiSecret'] == '' or cloudconfig[
     cloudcreds = False
 
 def tuyaCloudRefresh():
-    global tuyadevices
+    global tuyadevices, cloudsyncerror
     print(" + Cloud Refresh Requested")
     log.debug("Calling Cloud Refresh")
     if cloudconfig['apiKey'] == '' or cloudconfig['apiSecret'] == '' or cloudconfig['apiRegion'] == '' or cloudconfig['apiDeviceID'] == '':
@@ -301,16 +305,16 @@ def tuyaCloudRefresh():
         return {'Error': 'Cloud API config missing'}
 
     cloud = tinytuya.Cloud( **cloudconfig )
-    # on auth error, getdevices() will implode
-    if cloud.error:
-        return cloud.error
     with _devices_lock:
         old_devices = list(tuyadevices)
-    new_devices = cloud.getdevices(verbose=False, oldlist=old_devices, include_map=True)
+    # on auth error, getdevices() will implode
+    new_devices = cloud.error or cloud.getdevices(verbose=False, oldlist=old_devices, include_map=True)
     if not isinstance(new_devices, list):
         # an error: keep the current devices and their local keys
-        print(f" - Cloud Refresh Failed: {new_devices}")
+        cloudsyncerror = f"{new_devices['Error']}: {new_devices['Payload']}"
+        print(f" - Cloud Refresh Failed: {cloudsyncerror}")
         return new_devices
+    cloudsyncerror = None
     with _devices_lock:
         tuyadevices = new_devices
         devices_snap = list(tuyadevices)
@@ -442,7 +446,32 @@ class handler(BaseHTTPRequestHandler):
         host, hostport = self.client_address[:2]
         return host
 
+    def _is_authorized(self):
+        if not API_KEY:
+            return True
+        expected = API_KEY.encode("utf-8")
+        auth_header = self.headers.get("Authorization", "")
+        if auth_header.startswith("Bearer "):
+            token = auth_header[7:].strip()
+            if hmac.compare_digest(token.encode("utf-8"), expected):
+                return True
+        api_key_header = self.headers.get("X-API-Key", "")
+        if api_key_header and hmac.compare_digest(api_key_header.encode("utf-8"), expected):
+            return True
+        return False
+
+    def _send_unauthorized(self):
+        message = json.dumps({"Error": "API key required. Send it in an X-API-Key header."})
+        self.send_response(401)
+        self.send_header('Content-type', 'application/json')
+        self.send_header('Content-Length', str(len(message)))
+        self.end_headers()
+        self.wfile.write(bytes(message, "utf8"))
+
     def do_POST(self):
+        if not self._is_authorized():
+            self._send_unauthorized()
+            return
         self.send_response(200)
         message = "Error"
         contenttype = 'application/json'
@@ -458,8 +487,21 @@ class handler(BaseHTTPRequestHandler):
         global cloudconfig, deviceslist
         global forcescan, forcescandone
         global serverstats, running
-        global cloudcreds, cloudsync, cloudsyncdone
+        global cloudcreds, cloudsync, cloudsyncdone, cloudsyncerror
         global tuyadevices, newdevices
+
+        if not self._is_authorized():
+            # Allow unauthenticated static web UI assets (e.g. GET /)
+            fcontent, ftype = get_static(web_root, self.path)
+            if fcontent:
+                self.send_response(200)
+                self.send_header('Content-type', '{}'.format(ftype))
+                self.send_header('Content-Length', str(len(fcontent)))
+                self.end_headers()
+                self.wfile.write(fcontent)
+                return
+            self._send_unauthorized()
+            return
 
         self.send_response(200)
         message = "Error"
@@ -493,6 +535,7 @@ class handler(BaseHTTPRequestHandler):
             serverstats['cloudcreds'] = cloudcreds
             serverstats['cloudsync'] = cloudsync
             serverstats['cloudsyncdone'] = cloudsyncdone
+            serverstats['cloudsyncerror'] = cloudsyncerror
             serverstats['forcescan'] = forcescan
             serverstats['forcescandone'] = forcescandone
             message = json.dumps(serverstats)
@@ -632,6 +675,7 @@ class handler(BaseHTTPRequestHandler):
             jout["forcescandone"] = forcescandone
             jout["cloudsync"] = cloudsync
             jout["cloudsyncdone"] = cloudsyncdone
+            jout["cloudsyncerror"] = cloudsyncerror
             jout["cloudcreds"] = cloudcreds
             message = json.dumps(jout)
         elif self.path.startswith('/status/'):
@@ -662,6 +706,7 @@ class handler(BaseHTTPRequestHandler):
         elif self.path == '/sync':
             if cloudconfig['apiKey'] == '' or cloudconfig['apiSecret'] == '' or cloudconfig['apiRegion'] == '' or cloudconfig['apiDeviceID'] == '':
                 message = json.dumps({"Error": "Cloud API config missing."})
+                cloudsyncerror = "Cloud API config missing. Run the TinyTuya wizard, then restart the server."
                 log.debug("Cloud API config missing")
             else:
                 message = json.dumps({"OK": "Cloud Sync Started."})
@@ -719,7 +764,12 @@ def api(port):
     log.debug("Started api server thread on %d", port)
     print(" - api %d Running" % port)
 
-    with ThreadingHTTPServer(('', port), handler) as server:
+    try:
+        server = ThreadingHTTPServer((LISTEN_HOST, port), handler)
+    except OSError as err:
+        print(" * ERROR: Unable to listen on %s:%d (%s). Check LISTEN_HOST and that the port is free." % (LISTEN_HOST or "localhost", port, err))
+        return
+    with server:
         try:
             # server.serve_forever()
             while running:
@@ -753,6 +803,10 @@ if __name__ == "__main__":
     print("   UDP Ports: %s%d%s, %s%d%s, %s%d%s" % (cyan, UDPPORT, dim, cyan, UDPPORTS, dim, cyan, UDPPORTAPP, dim))
     print("   TCP Port: %s%d%s" % (cyan, TCPPORT, dim))
     print("   API Port: %s%d%s" % (cyan, APIPORT, dim))
+    if LISTEN_HOST:
+        print("   Listen Host: %s%s%s" % (cyan, LISTEN_HOST, dim))
+    if API_KEY:
+        print("   API Auth: %sEnabled%s" % (cyan, dim))
     print("   Device File: %s%s%s" % (cyan, DEVICEFILE, dim))
     print("   Snapshot File: %s%s%s" % (cyan, SNAPSHOTFILE, dim))
     print("   Config File: %s%s%s" % (cyan, CONFIGFILE, dim))
@@ -778,8 +832,9 @@ if __name__ == "__main__":
     tuyaUDP7.start()
     apiServer.start()
 
-    print(" * API and UI Endpoint on http://localhost:%d" % APIPORT)
-    log.debug("Server URL http://localhost:%d" % APIPORT)
+    display_host = LISTEN_HOST or "localhost"
+    print(" * API and UI Endpoint on http://%s:%d" % (display_host, APIPORT))
+    log.debug("Server URL http://%s:%d" % (display_host, APIPORT))
 
     try:
         while(True):
@@ -841,7 +896,8 @@ if __name__ == "__main__":
                 cloudsyncdone = False
                 tuyaCloudRefresh()
                 cloudsyncdone = True
-                print(" - Cloud Sync Complete")
+                if not cloudsyncerror:
+                    print(" - Cloud Sync Complete")
                 retrytimer = time.time() + RETRYTIME
                 retrydevices['*'] = 1
 
@@ -889,6 +945,6 @@ if __name__ == "__main__":
         # Close down API thread
         print("Stopping threads...")
         log.debug("Stoppping threads")
-        requests.get('http://localhost:%d/stop' % APIPORT, timeout=5)
+        requests.get('http://%s:%d/stop' % (display_host, APIPORT), timeout=5)
     except Exception as err:
         log.error("Error in main loop: %s", err)
