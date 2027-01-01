@@ -27,6 +27,7 @@
 * **IRRemoteControlDevice**: `pulses_to_base64()` no longer raises `struct.error`, and `pulses_to_hex()` no longer stores a wrong time, for codes with a gap longer than 65535 microseconds, such as those of some air conditioners. The gap is cut to 65535, the longest time these formats can hold. Via [#830](https://github.com/jasonacox/tinytuya/pull/830) by @jhonnycry, fixes [#829](https://github.com/jasonacox/tinytuya/issues/829) reported by @acturcato.
 * **AtorchTemperatureControllerDevice**: `get_temp()`, `get_state()`, and `get_energy_consumption()` now accept and forward `status_data` so they do not issue extra `status()` queries, and all getters return `None` when the data does not include the value, such as after an error or in a partial update. Via [#810](https://github.com/jasonacox/tinytuya/pull/810) by @mkranjcic.
 * **WiFiDualMeterDevice**: added `get_frequency_calibration()`; `get_value('122')` raised `KeyError`. `print_all()` now skips values the meter does not report instead of raising `KeyError`. Via [#819](https://github.com/jasonacox/tinytuya/pull/819) by @mkranjcic.
+* **BulbDevice**: `colour_rgb()` and `hexvalue_to_rgb()` now round to the nearest value on Type B bulbs instead of cutting the decimals. Most colours came back slightly too dark, for example `(9, 9, 9)` after `set_colour(10, 10, 10)`. Via [#833](https://github.com/jasonacox/tinytuya/pull/833) by @leninworld.
 
 ## v1.22.1 - Connection & Device Fixes
 

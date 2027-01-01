@@ -1599,6 +1599,16 @@ class TestHexvalueRoundTrip(unittest.TestCase):
         self.assertEqual(result_payload['dps']['5'], '40808000b47f7f')
         self.assertEqual(result_payload['dps']['2'], 'colour')
 
+    def test_hsv16_grey_round_trip(self):
+        # hsv16 stores value as 0-1000; truncating back to 0-255 lost 1 on 250 of 256 greys
+        for i in range(256):
+            hexvalue = tinytuya.BulbDevice.rgb_to_hexvalue(i, i, i, 'hsv16')
+            self.assertEqual(tinytuya.BulbDevice.hexvalue_to_rgb(hexvalue, 'hsv16'), (i, i, i))
+
+    def test_hsv16_hexvalue_to_rgb_rounds(self):
+        # set_colour(10, 10, 10) encodes v=39/1000 (0x0027), which is 9.945 of 255
+        self.assertEqual(tinytuya.BulbDevice.hexvalue_to_rgb('000000000027'), (10, 10, 10))
+
 
 class TestSessionCrypto(unittest.TestCase):
     """Session-key negotiation and GCM nonces must use fresh randomness so the

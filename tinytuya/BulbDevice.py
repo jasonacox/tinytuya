@@ -312,9 +312,9 @@ class BulbDevice(Device):
             s = float(int(hexvalue[4:8], 16) / 1000.0)
             v = float(int(hexvalue[8:12], 16) / 1000.0)
             rgb = colorsys.hsv_to_rgb(h, s, v)
-            r = int(rgb[0] * 255)
-            g = int(rgb[1] * 255)
-            b = int(rgb[2] * 255)
+            r = int(round(rgb[0] * 255))
+            g = int(round(rgb[1] * 255))
+            b = int(round(rgb[2] * 255))
         else:
             raise ValueError('hexvalue_to_rgb: hexformat must be None, "rgb8" or "hsv16"')
 
