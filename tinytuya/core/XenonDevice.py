@@ -1493,7 +1493,9 @@ class XenonDevice(object):
                 _merge_payload_dicts( self.payload_dict, payload_dict['gateway_'+self.version_str] )
             if self.cid and ('zigbee_'+self.version_str) in payload_dict:
                 _merge_payload_dicts( self.payload_dict, payload_dict['zigbee_'+self.version_str] )
-            if self.dev_type != 'default':
+            # A CID already selects the Zigbee template before the version overlays.
+            # Reapplying it would discard the 3.4/3.5 CONTROL envelope.
+            if self.dev_type != 'default' and not (self.cid and self.dev_type == 'zigbee'):
                 _merge_payload_dicts( self.payload_dict, payload_dict[self.dev_type] )
             self._log.debug( 'final payload_dict for %r (%r/%r): %r', self.id, self.version_str, self.dev_type, self.payload_dict )
             # save it so we don't have to calculate this again unless something changes

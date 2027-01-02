@@ -4258,14 +4258,14 @@ class TestWireBehavior(_WireTestCase):
         self.assertEqual(d.status()['Err'], str(tinytuya.ERR_KEY_OR_VER))
         self.assertEqual(fake.connections, 0)
 
-    def _gateway(self, version):
+    def _gateway(self, version, dev_type="default"):
         if version >= 3.5 and not HAS_GCM:
             self.skipTest("crypto backend has no GCM support")
         fake = self.attach(FakeTuyaDevice(version, dev_id='GATEWAY_ID', children={'cidA': {'1': True}, 'cidB': {'1': False}}))
         gw = tinytuya.Device('GATEWAY_ID', '192.0.2.10', LOCAL_KEY, version=version, persist=True)
         self.addCleanup(gw.close)
-        child_a = tinytuya.Device('CHILD_A', cid='cidA', parent=gw)
-        child_b = tinytuya.Device('CHILD_B', cid='cidB', parent=gw)
+        child_a = tinytuya.Device('CHILD_A', cid='cidA', parent=gw, dev_type=dev_type)
+        child_b = tinytuya.Device('CHILD_B', cid='cidB', parent=gw, dev_type=dev_type)
         return fake, child_a, child_b
 
     def test_gateway_routes_replies_by_cid(self):
@@ -4285,6 +4285,22 @@ class TestWireBehavior(_WireTestCase):
                 self.assertEqual(queued['dps'], {'1': True})
                 self.assertEqual(child_b.set_value(1, False)['dps'], {'1': False})
                 self.assertEqual(fake.children['cidB'], {'1': False})
+
+    def test_explicit_zigbee_type_preserves_control_envelope(self):
+        for version in (3.3, 3.4, 3.5):
+            with self.subTest(version=version):
+                fake, _, child = self._gateway(version, dev_type='zigbee')
+                self.assertEqual(child.set_value(1, True)['dps'], {'1': True})
+                cmd, request = fake.requests[-1]
+                if version >= 3.4:
+                    self.assertEqual(cmd, CMD.CONTROL_NEW)
+                    self.assertEqual(request.get('protocol'), 5)
+                    self.assertEqual(request['data'], {'cid': 'cidB', 'ctype': 0, 'dps': {'1': True}})
+                else:
+                    self.assertEqual(cmd, CMD.CONTROL)
+                    self.assertEqual(request['cid'], 'cidB')
+                    self.assertEqual(request['dps'], {'1': True})
+                self.assertEqual(fake.children['cidB'], {'1': True})
 
     def test_gateway_child_cid_with_spaces(self):
         # some RF bridges name sub-devices like "15 87 03 B7"; with preserve_spaces
